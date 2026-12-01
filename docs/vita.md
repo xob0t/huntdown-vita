@@ -112,18 +112,19 @@ In Mother Russia Bleeds' port, which has the same keeper, a power-button sleep a
 There the keeper's first call after a wake landed 0-2 s in, while the system was still restoring its own power state, and once a sleep froze the keeper part way through a check, so it set the clocks 10 ms before the game had its focus back.
 `vita-port-kit`'s `compat/PowerWatch.cs` and `compat/Clock.cs` guard against that here; this port hasn't hung on a wake that we know of.
 
-Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake.
+Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake (and Vita3K sends no focus events).
 This player's IL2CPP runtime leaves `DateTime.UtcNow` frozen at 1601 (see `compat/Saves.cs`), while process time (`Stopwatch`, `Thread.Sleep`, `realtimeSinceStartup`) stands still while the console sleeps.
-So the keeper uses two guards:
+So the keeper combines three guards:
 
-- It makes no `scePower` call while `PowerWatch.Hold` is true: while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5, max 3600) of Unity's resume or refocus event, timed on a `Stopwatch` once process time runs again. `Hold` is tested again just before each set (`Blocked`).
-- A clock found off target is set only once it has stayed at that same off-target reading for `Settle` seconds of the keeper's own 2 s checks. A resume is when the system restores its own clocks, so this waits out the restore even before Unity's focus event arrives. A reading change restarts the wait, and each set checks that the clock still reads what its wait counted.
-- A keeper set that doesn't take counts as a failure; the keeper stops keeping that clock only after 3 consecutive failures, so a single transient failure across a suspend neither stops keeping the clock nor lowers its target.
+- It makes no `scePower` call while `PowerWatch.Hold` is true: while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5, max 3600) of Unity's resume or refocus event or a detected RTC wake, timed on a `Stopwatch` once process time runs again.
+- `PowerWatch` watches the console's real-time clock (`sceRtcGetCurrentTick`) from a background thread and from `Update` for wall-clock jumps (or steps back), and increments `PowerWatch.Epoch` whenever any hold begins. The keeper watches the RTC too, stamps each check with `PowerWatch.Epoch` and the RTC before anything that can block, and tests `Hold`, staleness (stamp over 1 s old or stepped back) and `Epoch` again before and after each set (`Blocked`), catching a suspend mid-check before Unity's focus event arrives and in Vita3K. If the RTC is unavailable, it falls back to `Stopwatch` and focus/pause events.
+- A clock found off target is set only once it has stayed at that same off-target reading for `Settle` seconds of the keeper's own 2 s checks (which also waits out a restore if the RTC is unavailable). A reading change restarts the wait, and each set checks that the clock still reads what its wait counted.
+- A keeper set that doesn't take (when not cut by a hold or suspend) counts as a failure; the keeper stops keeping that clock only after 3 consecutive failures, so a single transient failure across a suspend neither stops keeping the clock nor lowers its target.
 - A check that throws is skipped and logged (`CLOCK check failed`, again only when the exception type changes), and the keeper goes on. Before, the first exception ended the keeper thread, and the clocks were never kept again.
 - Only the keeper is held. The first set, at start, runs on the main thread before the keeper starts.
 - The log's writer (`vita-port-kit`'s `compat/ProbeFiles.cs`) tries a failed write again every 250 ms for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. The stall dump's flush writes those kept lines too, and tries again within its 3 s. If it gives up, later lines are dropped instead of piling up in memory.
 
-What the log shows of a sleep: `HUNT_POWER pause on|off` and `focus on|off` (with `t=` and `frame`), and from the keeper `CLOCK held`, `CLOCK hold over, checking`, `CLOCK off target: ...; setting in <s> s`, and `CLOCK reset` when it sets them.
+What the log shows of a sleep: `HUNT_POWER pause on|off`, `focus on|off`, `thread back after <s> s` and `main thread back after <s> s` (with UTC wall time, `t=` and `frame`), and from the keeper `CLOCK keeper back after <s> s`, `CLOCK held`, `CLOCK hold over, checking`, `CLOCK check cut by a suspend`, `CLOCK off target: ...; setting in <s> s`, and `CLOCK reset` when it sets them.
 `-hunt-power-log off` silences the `HUNT_POWER` lines; the hold stays.
 On the console, a sleep and wake still needs to be tried by hand.
 
@@ -189,8 +190,8 @@ uv run tools/downgrade/vita.py args --
 | `-hunt-cpu-mhz <n>` | The ARM clock to keep. Default 444, the highest an application may set; it only raises the clock. 0 leaves the power mode's 333. `compat/Clock.cs`. |
 | `-hunt-gpu-mhz <n>` | The GPU clock to keep: 41, 55, 111, 166 or 222. Default 222; 0 leaves the power mode's 166. |
 | `-hunt-xbar-mhz <n>` | The GPU crossbar clock to keep, 111 or 166. Default 0, which leaves it as it is. |
-| `-hunt-clock-settle <s>` | After a resume or refocus (and for an off-target clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
-| `-hunt-power-log off` | No HUNT_POWER lines (focus and pause); the keeper's hold stays. |
+| `-hunt-clock-settle <s>` | After a resume, refocus or RTC wake (and for an off-target clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
+| `-hunt-power-log off` | No HUNT_POWER lines (focus, pause and RTC wake); the keeper's hold stays. |
 | `-hunt-culture invariant\|system\|<name>` | The culture numbers and dates use. The PS Vita's default is invariant. `compat/Settings.cs`. |
 | `-hunt-log-sync` | Write the log on the thread that logs instead of the log's own thread. HUNT_LOG_SLOW marks writes of 150 ms or more. `compat/ProbeFiles.cs`. |
 | `-hunt-windowed` | Keep a Windows player in a 960x544 window whatever the game's display setting. `run_player.py` passes it. `compat/Window.cs`. |
