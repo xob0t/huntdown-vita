@@ -1,0 +1,57 @@
+# What vita-port-kit needs to know about this port (docs/kit-migration.md; the kit's docs/downgrade.md and
+# docs/builder.md describe every table).
+
+[game]
+name = "Huntdown"
+slug = "hunt"
+exe = "Huntdown.exe"
+steam_folder = "Huntdown"
+steam_app_id = "598550"
+gog_folder = "Huntdown"
+env_prefix = "HUNT"
+source_unity = "2019.4.13f1"
+
+[target]
+unity = "2018.2.19f1"
+
+[assets]
+prefix = "Hunt"
+game_assembly = "Recovered.Huntdown"
+
+[builder]
+content_id = "IV0000-HUNT00001_00-HUNTDOWNVITA0000"
+hooks = "tools/builder/port_hooks.py"
+
+[downgrade]
+desktop = "huntdown-runs"
+
+[vita]
+title_id = "HUNT00001"
+saves_folder = "Huntdown"
+
+[setup]
+# vita = "builder" (the default)
+
+[paths]
+# the defaults
+
+[doctor]
+gog_id = "2094700167"
+# The kit's list without PyAV, which nothing here imports any more.
+python_modules = { numpy = "numpy", PIL = "Pillow", UnityPy = "UnityPy", yaml = "PyYAML", Crypto = "pycryptodome", truststore = "truststore" }
+
+[doctor.game_code]
+"7b7ac53688cd800ac17af81f43b8ee6b4ad5fd6290dbfd421ac64e3640350251" = "Steam build 20193748"
+"96522877e41a100c6fb05725c334a112a785388f5c41db9495bb3f38b8584aa0" = "GOG 1.227"
+
+[livearea.sources]
+"capsule.jpg" = ["capsule_616x353.jpg", "072ff3ababff7de8d5d3223f1ed05a9ef20a9fc05f91dfa3f695bf4258758254"]
+"library.jpg" = ["library_600x900_2x.jpg", "4dcba96a234acec3307cbff5eb76f0cd26beb5b114da05b54fe7e39b7edd3ad0"]
+"hero.jpg" = ["library_hero.jpg", "87a0609d669fd8ea470d0e601e7d9292d7f6afdc3eab7df77c5f9af1fda98bde"]
+"logo_2x.png" = ["logo_2x.png", "ff64e22787882e5a7c64f5386e1bcaa8811ef3bbfd28a6442c9d32f88e280ce4"]
+
+[livearea.images]
+"icon0.png" = { source = "library.jpg", crop = [225, 240, 355, 370] }
+"bg0.png" = { source = "hero.jpg" }
+"gate.png" = { source = "logo_2x.png", logo = 0.92 }
+"pic0.png" = { source = "capsule.jpg" }
