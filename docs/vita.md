@@ -38,8 +38,8 @@ It reads `HUNT_VITA_HOST`, then `VITA_HOST`, then `CROW_VITA_HOST` and `DRIFTER_
 
 What each command needs on the console:
 
-- `seed`, and `crashes --dump`, need no console.
-- `sync`, `log`, `args`, `files` and `crashes` need only an FTP server on port 1337, VitaShell's or vitacompanion's.
+- `crashes --dump` needs no console.
+- `sync`, `seed`, `log`, `args`, `files` and `crashes` need only an FTP server on port 1337, VitaShell's or vitacompanion's.
 - The others need vitacompanion's command server on port 1338.
 - `install`, `perf` and `shot` use commands the released vitacompanion lacks (`install`, `perf`, `screenshot`), from an extended build. They ask the console's `help` first and stop with a message when the command isn't there.
 
@@ -71,13 +71,13 @@ The flags can follow `args` directly or after `--`; both write the same line.
 | `crashes [--pull] [--thread NAME] [--dump FILE]` | List the crash dumps in `ux0:data`. See [Crash dumps](#crash-dumps). |
 | `reboot` | Reboot the console. |
 
-`--build` takes another build folder, such as `builds/hunt-2018.2.19f1-vita-scenes`.
+`--build` takes another build folder, such as `builds/hunt-2018.2.19f1-vita-unity-scenes`.
 
 ### Locks
 
 When several jobs share the console, take the `vita-device` lock first with `tools/downgrade/lock.py`. That lock is one file for every port on this machine, `%LOCALAPPDATA%\vita-port-kit\vita-device.lock` (`VITA_DEVICE_LOCK` overrides it), so another port's run holds the console for this one too; start the holder text with the project's name (`huntdown: perf run of 3-3`). The `vita-build` and `pc-build` locks stay in this project's `work/`.
 A person at the console holds it as `user: <purpose>`.
-These commands refuse while someone else holds it: `sync`, `install`, `launch`, `quit`, `run`, `do`, `reboot` and `args`.
+These commands refuse while someone else holds it: `sync`, `seed`, `install`, `launch`, `quit`, `run`, `do`, `reboot` and `args`.
 Run them inside `lock.py run vita-device ...`, or set `HUNT_HOLDER=<your holder name>` after `lock.py take`.
 
 `sync`, `install` and `seed` read the build folder under the `vita-build` lock, so a `build` or `quickcode` can't rewrite the files while they go out.

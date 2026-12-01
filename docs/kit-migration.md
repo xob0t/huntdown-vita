@@ -79,11 +79,10 @@ To test against a local checkout of the kit without changing the pin, pass `--wi
 
 ### tools/downgrade: C#, C, patches and scripts
 
-Counts: 32 deleted (a), 1 deleted with a define or opt-in (b), 12 kept (c), 7 split (d).
+Counts: 34 deleted (a), 0 deleted with a define or opt-in (b), 12 kept (c), 7 split (d).
 
-- Deleted, the kit's rendered copy replaces it: `Compat2018.cs`, `LoadCheck.cs`, `SerializedLayout.cs`, `StubAssembly.cs`, `compat/ApiShims.cs`, `compat/Clips.cs`, `compat/Fades.cs`, `compat/Gc.cs`, `compat/Helpers.cs`, `compat/LoadTimer.cs`, `compat/Offline.cs`, `compat/Phases.cs`, `compat/Prof.cs`, `compat/RewiredInput.cs`, `compat/RewiredPlatform.cs`, `compat/RewiredTrim.cs`, `compat/RewriterRuntime.cs`, `compat/Settings.cs`, `compat/SpriteBench.cs`, `compat/TouchInput.cs`, `compat/Video.cs`, `compat/Window.cs`, `mute_players.ps1`, `native/clock/build.py`, `native/clock/clock.c`, `native/clock/threads.c`, `patches/uscsandbox-staterefs.patch`, `patches/uscsandbox-swizzle.patch`, `patches/uscsandbox-tiers.patch`, `rewriter/Redirect.cs`, `rewriter/Runtime.cs`, `rewriter/Stack.cs`.
-- Deleted, and the pipeline passes something instead:
-  - `compat/Clock.cs`: compiled with `VITAKIT_CLOCK_NO_HOLD`
+- Deleted, the kit's rendered copy replaces it: `Compat2018.cs`, `LoadCheck.cs`, `SerializedLayout.cs`, `StubAssembly.cs`, `compat/ApiShims.cs`, `compat/Clips.cs`, `compat/Clock.cs`, `compat/Fades.cs`, `compat/Gc.cs`, `compat/Helpers.cs`, `compat/LoadTimer.cs`, `compat/Offline.cs`, `compat/Phases.cs`, `compat/PowerWatch.cs`, `compat/Prof.cs`, `compat/RewiredInput.cs`, `compat/RewiredPlatform.cs`, `compat/RewiredTrim.cs`, `compat/RewriterRuntime.cs`, `compat/Settings.cs`, `compat/SpriteBench.cs`, `compat/TouchInput.cs`, `compat/Video.cs`, `compat/Window.cs`, `mute_players.ps1`, `native/clock/build.py`, `native/clock/clock.c`, `native/clock/threads.c`, `patches/uscsandbox-staterefs.patch`, `patches/uscsandbox-swizzle.patch`, `patches/uscsandbox-tiers.patch`, `rewriter/Redirect.cs`, `rewriter/Runtime.cs`, `rewriter/Stack.cs`.
+- Deleted, and the pipeline passes something instead: none (`compat/Clock.cs` and `compat/PowerWatch.cs` compile from `kit:compat/PowerWatch.cs` and `kit:compat/Clock.cs` with no `compat_defines`).
 - Kept: `compat/AudioLog.cs`, `compat/DelayedPlay.cs`, `compat/EffectBatch.cs`, `compat/FrameRate.cs`, `compat/LevelAssets.cs`, `compat/LevelJump.cs`, `compat/Menus.cs`, `compat/MixVolume.cs`, `compat/Pools.cs`, `compat/Preload.cs`, `compat/RewiredDirect.cs`, `compat/View.cs`.
 - Split, the kit's file plus the port's remainder from `docs/port-remainders/huntdown-vita/tools/downgrade/` at the same path:
   - `DowngradeAssemblies.cs`: kit `DowngradeAssemblies.cs`, remainder `DowngradeAssemblies.cs`
@@ -123,6 +122,7 @@ class Huntdown(Pipeline):
         'compat/Saves.cs',
         'kit:compat/RewiredPlatform.cs',
         'kit:compat/RewriterRuntime.cs',
+        'kit:compat/PowerWatch.cs',
         'kit:compat/Clock.cs',
         'kit:compat/Settings.cs',
         'kit:compat/Offline.cs',
@@ -149,7 +149,6 @@ class Huntdown(Pipeline):
         'compat/DelayedPlay.cs',
         'compat/MixVolume.cs',
     ]
-    compat_defines = ('VITAKIT_CLOCK_NO_HOLD',)
     rewriter_parts = [
         'kit:DowngradeAssemblies.cs',
         'DowngradeAssemblies.cs',
@@ -187,7 +186,7 @@ class Huntdown(Pipeline):
 Changes made during the migration and after pinning the published kit (`50dc0dca`):
 
 - **Kit pin**: `pyproject.toml` pins `vitakit` to `https://github.com/xob0t/vita-port-kit` at rev `50dc0dca26a2559b47fbb786d4bf83ce2d143b30` (replacing the temporary local editable path source used before publication).
-- **PR #15 (sleep and resume, `fdf3506`) and PR #16 (setup hardening, `8d82e7d`)**: both are now carried by the published kit. Huntdown drops its port-side `compat/Clock.cs` and `compat/PowerWatch.cs` and compiles `kit:compat/PowerWatch.cs` and `kit:compat/Clock.cs` (without `VITAKIT_CLOCK_NO_HOLD`), installs PowerWatch via `Guard("PowerWatch", PowerWatch.Install)` before `Clock.Install` in `compat/Diag.cs`, and replaces its full `compat/ProbeFiles.cs` with `kit:compat/ProbeFiles.cs` plus a `compat/ProbeFiles.cs` remainder holding only `PortTitle` (`"Huntdown"`). Note that the kit's `PowerWatch` + `Clock` uses Unity's pause/focus events (`Stopwatch` settle hold) paired with a per-clock consecutive off-target settle wait (`MaxFailures = 3`, plus `[NoInlining] Start()` to keep Windows players from probing `HuntClock`) rather than PR #15's `sceRtcGetCurrentTick` wall-clock jump watchers, and `kit:compat/ProbeFiles.cs` retries failed writes every 250 ms (up to 60 s) and adds `-hunt-alive` and `Direct()`.
+- **PR #15 (sleep and resume, `fdf3506`) and PR #16 (setup hardening, `8d82e7d`)**: PR #16 is carried by the published kit, and Huntdown drops its port-side `compat/Clock.cs` and `compat/PowerWatch.cs` in favour of `kit:compat/PowerWatch.cs` and `kit:compat/Clock.cs` (without `VITAKIT_CLOCK_NO_HOLD`), installs PowerWatch via `Guard("PowerWatch", PowerWatch.Install)` before `Clock.Install` in `compat/Diag.cs`, and replaces its full `compat/ProbeFiles.cs` with `kit:compat/ProbeFiles.cs` plus a `compat/ProbeFiles.cs` remainder holding only `PortTitle` (`"Huntdown"`). Sleep/resume behaviour changes relative to PR #15 until a separate kit fix restores PR #15's `sceRtcGetCurrentTick` RTC wake check and `Epoch` guard into `PowerWatch`/`Clock`: the pinned kit (`50dc0dca`) uses Unity's pause/focus events (`Stopwatch` settle hold) paired with a per-clock consecutive off-target settle wait (`MaxFailures = 3`, plus `[NoInlining] Start()` to keep Windows players from probing `HuntClock`), and sleep/resume needs a console test. `kit:compat/ProbeFiles.cs` retries failed writes every 250 ms (up to 60 s) and adds `-hunt-alive` and `Direct()`.
 - **`[doctor] python_modules`**: dropped from `port.toml` because the published kit's default list no longer requires PyAV (`av`).
 - **Release ZIP version**: added `VERSION` (`$Format:%(describe:tags=true,match=v[0-9]*)$`), `VERSION export-subst` in `.gitattributes`, and `fetch-depth: 0` in `.github/workflows/release.yml` so `git archive` release ZIPs carry the release tag and report `APP_VER` (e.g. `01.23` from `v1.2.3`) instead of falling back to `01.00`.
 - **Shared console lock and `[vita] host_fallbacks`**: `vitakit.downgrade.lock` moved the shared `vita-device` lock from `%USERPROFILE%\.t3\vita-device.lock` to `%LOCALAPPDATA%\vita-port-kit\vita-device.lock` (`VITA_DEVICE_LOCK` overrides it). Per-port `*_VITA_HOST` fallbacks moved to `port.toml`: `[vita] host_fallbacks = ["CROW_VITA_HOST", "DRIFTER_VITA_HOST"]` preserves Huntdown's fallback order after `HUNT_VITA_HOST` and `VITA_HOST`.
