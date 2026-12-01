@@ -277,11 +277,11 @@ def unity_version(header: bytes):
     return match.group(1).decode() if match else None
 
 
-def signer_is_unity(status, subject):
-    """Get-AuthenticodeSignature's Status and SignerCertificate.Subject of a Unity installer."""
+def signer_is_unity(status, organization):
+    """A Unity installer's Authenticode status and its signer's Organization attribute (winapi.authenticode)."""
     return (
         status == 'Valid'
-        and re.search(r'(^|,\s*)O=Unity Technologies( ApS| SF)?\s*(,|$)', subject, re.IGNORECASE) is not None
+        and re.fullmatch(r'Unity Technologies( ApS| SF)?', organization.strip(), re.IGNORECASE) is not None
     )
 
 
@@ -666,10 +666,9 @@ def check_vc_runtime():
     )
 
 
-def signer_is_microsoft(status, subject):
-    """Get-AuthenticodeSignature's Status and SignerCertificate.Subject of a Microsoft installer."""
-    microsoft = re.search(r'(^|,\s*)O=Microsoft Corporation\s*(,|$)', subject, re.IGNORECASE)
-    return status == 'Valid' and microsoft is not None
+def signer_is_microsoft(status, organization):
+    """A Microsoft installer's Authenticode status and its signer's Organization attribute (winapi.authenticode)."""
+    return status == 'Valid' and organization.strip().lower() == 'microsoft corporation'
 
 
 def check_visual_cpp():

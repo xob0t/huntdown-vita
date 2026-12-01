@@ -348,8 +348,9 @@ class Setup:
             return
         installer = DOWNLOADS / 'vc_redist.x64.exe'
         download(doctor.VC_REDIST_URL, installer, None)
-        status, subject = authenticode(installer)
-        if not doctor.signer_is_microsoft(status, subject):
+        # Its hash can't be pinned (the link serves the current release), so revocation is checked too.
+        status, subject, organization = authenticode(installer, revocation=True)
+        if not doctor.signer_is_microsoft(status, organization):
             sys.exit(
                 f'{installer.name}: no valid Authenticode signature of Microsoft (status {status}, '
                 f'signer {subject or "none"}). Not running it.'
@@ -525,7 +526,8 @@ class Setup:
             # DISM downloads it from Windows Update.
             self.say('vita-sdk', 'turning on .NET Framework 3.5 (a few minutes)')
             with progress.step('Turning on .NET Framework 3.5'):
-                code = run_elevated('dism.exe', '/Online /Enable-Feature /FeatureName:NetFx3 /All /NoRestart /Quiet')
+                dism = winapi.system_program('dism.exe')
+                code = run_elevated(dism, '/Online /Enable-Feature /FeatureName:NetFx3 /All /NoRestart /Quiet')
             if code not in (0, 3010) or not doctor.dotnet35():
                 sys.exit(
                     f'DISM exited with code {code} and did not turn on .NET Framework 3.5. Turn it on in '
@@ -534,7 +536,7 @@ class Setup:
         for msi in installers:
             self.say('vita-sdk', f'installing {msi.name}')
             with progress.step(f'Installing {msi.name}'):
-                code = run_elevated('msiexec.exe', f'/i "{msi}" /qn /norestart')
+                code = run_elevated(winapi.system_program('msiexec.exe'), f'/i "{msi}" /qn /norestart')
             if code not in (0, 3010):
                 sys.exit(f'{msi.name}: msiexec exited with code {code}')
         if not self.args.keep_downloads:
@@ -664,15 +666,15 @@ def extract_command(archive: Path, destination: Path, seven, tar):
     )
 
 
-def authenticode(path: Path):
-    """(Status, signer subject) of an installer's Authenticode signature (WinVerifyTrust)."""
+def authenticode(path: Path, revocation=False):
+    """(Status, signer subject, signer organization) of an installer's Authenticode signature (WinVerifyTrust)."""
     with progress.step(f'Checking the signature of {path.name}'):
-        return winapi.authenticode(path)
+        return winapi.authenticode(path, revocation)
 
 
 def verify_unity_signature(path: Path):
-    status, subject = authenticode(path)
-    if not doctor.signer_is_unity(status, subject):
+    status, subject, organization = authenticode(path)
+    if not doctor.signer_is_unity(status, organization):
         sys.exit(
             f'{path.name}: no valid Authenticode signature of Unity Technologies (status {status}, '
             f'signer {subject or "none"}). Not running it.'

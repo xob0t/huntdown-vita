@@ -110,11 +110,15 @@ class CryptProviderCert(ctypes.Structure):  # CRYPT_PROVIDER_CERT, its first two
 
 WTD_UI_NONE = 2
 WTD_REVOKE_NONE = 0
+WTD_REVOKE_WHOLECHAIN = 1
+WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT = 0x80
 WTD_CHOICE_FILE = 1
 WTD_STATEACTION_VERIFY = 1
 WTD_STATEACTION_CLOSE = 2
 WTD_REVOCATION_CHECK_NONE = 0x10
 CERT_NAME_RDN_TYPE = 2
+CERT_NAME_ATTR_TYPE = 3
+OID_ORGANIZATION = b'2.5.4.10'  # szOID_ORGANIZATION_NAME
 CERT_X500_NAME_STR = 3
 CERT_NAME_STR_REVERSE_FLAG = 0x02000000
 # WinVerifyTrust's results, named as Get-AuthenticodeSignature's SignatureStatus names them
@@ -127,6 +131,8 @@ TRUST_STATUS = {
     0x800B010A: 'NotTrusted',  # CERT_E_CHAINING
     0x800B0111: 'NotTrusted',  # TRUST_E_EXPLICIT_DISTRUST
     0x800B0101: 'NotTrusted',  # CERT_E_EXPIRED
+    0x800B010C: 'NotTrusted',  # CERT_E_REVOKED
+    0x800B010E: 'UnknownError',  # CERT_E_REVOCATION_FAILURE: revocation couldn't be checked (offline)
 }
 
 wintrust.WinVerifyTrust.restype = wt.LONG
@@ -141,41 +147,55 @@ crypt32.CertGetNameStringW.restype = wt.DWORD
 crypt32.CertGetNameStringW.argtypes = [ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.LPWSTR, wt.DWORD]
 
 
-def authenticode(path):
-    """(status, signer subject) of a file's embedded Authenticode signature, as Get-AuthenticodeSignature
-    gives them: status 'Valid', 'NotSigned', 'HashMismatch', 'NotTrusted', ..., and the signing certificate's
-    subject 'CN=..., O=..., C=...' or '' when there is none. Revocation is not checked: setup pins every
-    download's hash."""
+def authenticode(path, revocation=False):
+    """(status, signer subject, signer organization) of a file's embedded Authenticode signature: status as
+    Get-AuthenticodeSignature names it ('Valid', 'NotSigned', 'HashMismatch', 'NotTrusted', ...), the signing
+    certificate's subject 'CN=..., O=..., C=...' (for messages) and its Organization attribute, read by OID (for
+    the checks: a subject's text can carry 'O=...' inside another attribute's quoted value); '' when there is
+    none. revocation: also check that no certificate in the chain was revoked (needs the network; a check that
+    can't be made is 'UnknownError'), for a download whose hash isn't pinned. Without it, revocation isn't
+    checked: the pinned hash vouches for the file."""
     info = WintrustFileInfo(cbStruct=ctypes.sizeof(WintrustFileInfo), pcwszFilePath=str(path))
     data = WintrustData(
         cbStruct=ctypes.sizeof(WintrustData),
         dwUIChoice=WTD_UI_NONE,
-        fdwRevocationChecks=WTD_REVOKE_NONE,
+        fdwRevocationChecks=WTD_REVOKE_WHOLECHAIN if revocation else WTD_REVOKE_NONE,
         dwUnionChoice=WTD_CHOICE_FILE,
         pFile=ctypes.pointer(info),
         dwStateAction=WTD_STATEACTION_VERIFY,
-        dwProvFlags=WTD_REVOCATION_CHECK_NONE,
+        dwProvFlags=WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT if revocation else WTD_REVOCATION_CHECK_NONE,
     )
     action = Guid.from_buffer_copy(GENERIC_VERIFY_V2)
     try:
         result = wintrust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data)) & 0xFFFFFFFF
-        return TRUST_STATUS.get(result, f'error 0x{result:08X}'), signer_subject(data.hWVTStateData)
+        cert = signer_cert(data.hWVTStateData)
+        kind = wt.DWORD(CERT_X500_NAME_STR | CERT_NAME_STR_REVERSE_FLAG)
+        return (
+            TRUST_STATUS.get(result, f'error 0x{result:08X}'),
+            cert_name(cert, CERT_NAME_RDN_TYPE, ctypes.cast(ctypes.byref(kind), ctypes.c_void_p)),
+            cert_name(cert, CERT_NAME_ATTR_TYPE, ctypes.cast(ctypes.c_char_p(OID_ORGANIZATION), ctypes.c_void_p)),
+        )
     finally:
         data.dwStateAction = WTD_STATEACTION_CLOSE
         wintrust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data))
 
 
-def signer_subject(state):
-    """The subject of the signing certificate WinVerifyTrust found, or ''."""
+def signer_cert(state):
+    """The signing certificate (a PCCERT_CONTEXT) WinVerifyTrust found, or None."""
     provider = wintrust.WTHelperProvDataFromStateData(state) if state else None
     signer = wintrust.WTHelperGetProvSignerFromChain(provider, 0, False, 0) if provider else None
     cert = wintrust.WTHelperGetProvCertFromChain(signer, 0) if signer else None
-    if not cert or not cert.contents.pCert:
+    return cert.contents.pCert if cert and cert.contents.pCert else None
+
+
+def cert_name(cert, kind, parameter):
+    """CertGetNameStringW of the certificate's subject (parameter: its pvTypePara), or '' (no certificate, or
+    no such attribute)."""
+    if not cert:
         return ''
-    kind = wt.DWORD(CERT_X500_NAME_STR | CERT_NAME_STR_REVERSE_FLAG)
-    size = crypt32.CertGetNameStringW(cert.contents.pCert, CERT_NAME_RDN_TYPE, 0, ctypes.byref(kind), None, 0)
+    size = crypt32.CertGetNameStringW(cert, kind, 0, parameter, None, 0)
     buffer = ctypes.create_unicode_buffer(size)
-    crypt32.CertGetNameStringW(cert.contents.pCert, CERT_NAME_RDN_TYPE, 0, ctypes.byref(kind), buffer, size)
+    crypt32.CertGetNameStringW(cert, kind, 0, parameter, buffer, size)
     return buffer.value
 
 
@@ -215,14 +235,30 @@ ERROR_CANCELLED = 1223  # the user said no to UAC
 
 shell32.ShellExecuteExW.restype = wt.BOOL
 shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
+WAIT_OBJECT_0 = 0
+STILL_ACTIVE = 259
+kernel32.GetSystemDirectoryW.restype = wt.UINT
+kernel32.GetSystemDirectoryW.argtypes = [wt.LPWSTR, wt.UINT]
 kernel32.WaitForSingleObject.restype = wt.DWORD
 kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
 kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
 
 
+def system_program(name):
+    """The full path of a program in System32 (dism.exe, msiexec.exe): ShellExecuteEx looks for a bare name in
+    the current folder first, and an elevated run mustn't pick up a file of that name there."""
+    buffer = ctypes.create_unicode_buffer(260)
+    size = check(kernel32.GetSystemDirectoryW(buffer, len(buffer)), 'GetSystemDirectory')
+    if size >= len(buffer):
+        buffer = ctypes.create_unicode_buffer(size)
+        check(kernel32.GetSystemDirectoryW(buffer, size), 'GetSystemDirectory')
+    return buffer.value + '\\' + name
+
+
 def run_elevated(program, arguments):
-    """Run a program with administrator rights (UAC asks), wait for it and return its exit code. Raises an
-    OSError with errno ERROR_CANCELLED when the user refuses."""
+    """Run a program (a full path) with administrator rights (UAC asks), wait for it and return its exit
+    code. Raises an OSError with errno ERROR_CANCELLED when the user refuses, and a RuntimeError when the run
+    can't be waited for."""
     info = ShellExecuteInfo(
         cbSize=ctypes.sizeof(ShellExecuteInfo),
         fMask=SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
@@ -232,12 +268,15 @@ def run_elevated(program, arguments):
         nShow=SW_SHOWNORMAL,
     )
     check(shell32.ShellExecuteExW(ctypes.byref(info)), f'Running {program} as administrator')
-    if not info.hProcess:
-        return 0
+    if not info.hProcess:  # handed to a process that was already running: nothing to wait for
+        raise RuntimeError(f'{program} started without a process to wait for, so its result is unknown')
     try:
-        kernel32.WaitForSingleObject(info.hProcess, INFINITE)
+        if kernel32.WaitForSingleObject(info.hProcess, INFINITE) != WAIT_OBJECT_0:
+            raise OSError(ctypes.get_last_error(), f'Waiting for {program} failed')
         code = wt.DWORD()
         check(kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code)), 'GetExitCodeProcess')
+        if code.value == STILL_ACTIVE:
+            raise RuntimeError(f'{program} is still running after the wait')
         return code.value
     finally:
         kernel32.CloseHandle(info.hProcess)
