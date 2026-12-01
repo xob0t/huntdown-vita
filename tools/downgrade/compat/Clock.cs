@@ -147,11 +147,11 @@ namespace HuntCompat
             while (true)
             {
                 Thread.Sleep(2000);
+                checkEpoch = PowerWatch.Epoch;  // before the clock reading: a hold that starts after it moves the epoch
                 long now = PowerWatch.Wall();
                 double gap = PowerWatch.Seconds(last, now) - 2.0;
                 last = now;
                 checkStarted = now;
-                checkEpoch = PowerWatch.Epoch;
                 try
                 {
                     if (Math.Abs(gap) >= KeeperGap)  // late, or the wall clock stepped back
