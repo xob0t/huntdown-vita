@@ -13,7 +13,7 @@ for it in the export."""
 import re
 from pathlib import Path
 
-from common import expect, game_data, listing, log, meta_of
+from vitakit.common import expect, game_data, listing, log, meta_of
 
 STREAMING = Path('Assets') / 'StreamingAssets'
 # Files in StreamingAssets the project keeps: the game's own (not bundles), which the player reads as files.

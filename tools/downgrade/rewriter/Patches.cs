@@ -8,33 +8,6 @@ using Mono.Cecil.Cil;
 // Part of the assembly rewriter; see DowngradeAssemblies.cs.
 partial class DowngradeAssemblies
 {
-    // Rewired's InputManager (compiled into the game's firstpass assembly) sets its platform from
-    // the build target's defines, so the game's says Windows (Platform 1) and Mono. On the PS Vita
-    // Rewired then matched the pad against the Windows entries of its controller database, found
-    // nothing, and left it unmapped: no button worked, and the game kept its keyboard glyphs. Each
-    // constant stored to platform or scriptingBackend goes through HuntCompat RewiredPlatform, which
-    // answers PSVita and IL2CPP there; the database's PS Vita entries match the pad ("PS Vita").
-    // Each field is its own rule: the scriptingBackend stores would hide a miss in the platform ones.
-    static int PatchRewiredPlatform(ModuleDefinition module)
-    {
-        TypeDefinition type = GameType(module, "Rewired.InputManager");
-        if (type == null) return 0;
-        MethodDefinition detect = type.Methods.Single(m => m.Name == "DetectPlatform");
-        int platforms = 0, backends = 0;
-        foreach (Instruction store in detect.Body.Instructions.ToArray())
-        {
-            var field = store.Operand as FieldReference;
-            if (store.OpCode != OpCodes.Stfld || field == null || (field.Name != "platform" && field.Name != "scriptingBackend")) continue;
-            string name = field.Name == "platform" ? "Platform" : "ScriptingBackend";
-            InsertBeforeRetarget(detect, store, Instruction.Create(OpCodes.Call, CompatMethod(module, "RewiredPlatform", name)));
-            if (field.Name == "platform") platforms++;
-            else backends++;
-        }
-        Count("rewired DetectPlatform platform", platforms);
-        Count("rewired DetectPlatform scriptingBackend", backends);
-        return platforms + backends;
-    }
-
     // Rewired's UnityInputHelper.GetJoystickAxisValueByJoystickId and GetJoystickAxisRawValueByJoystickId(joystick, axis)
     // return 0 at once for a Unity joystick slot with no pad in it, or an axis the PS Vita's pad doesn't have (HuntCompat
     // RewiredInput.Polled; compat/RewiredInput.cs):
@@ -739,38 +712,4 @@ partial class DowngradeAssemblies
         return count;
     }
 
-    // Every Resources.Load and Resources.LoadAll call in the game's code goes to HuntCompat LoadTimer's method of the
-    // same name and parameters (generic ones with the same type argument), which times it (compat/LoadTimer.cs).
-    static int RouteResourceLoads(ModuleDefinition module)
-    {
-        TypeDefinition timer = compat["HuntCompat.LoadTimer"];
-        int count = 0;
-        foreach (TypeDefinition type in AllTypes(module.Types))
-            foreach (MethodDefinition method in type.Methods.Where(m => m.HasBody))
-                foreach (Instruction call in method.Body.Instructions)
-                {
-                    var called = call.Operand as MethodReference;
-                    if ((call.OpCode != OpCodes.Call && call.OpCode != OpCodes.Callvirt) || called == null ||
-                        called.DeclaringType.FullName != "UnityEngine.Resources" || (called.Name != "Load" && called.Name != "LoadAll"))
-                        continue;
-                    var generic = called as GenericInstanceMethod;
-                    MethodReference element = generic != null ? generic.ElementMethod : called;
-                    MethodDefinition target = timer.Methods.FirstOrDefault(m =>
-                        m.Name == element.Name && m.Parameters.Count == element.Parameters.Count &&
-                        m.HasGenericParameters == element.HasGenericParameters &&
-                        m.Parameters.Select(p => p.ParameterType.FullName).SequenceEqual(element.Parameters.Select(p => p.ParameterType.FullName)));
-                    if (target == null) continue;
-                    MethodReference replacement = module.ImportReference(target);
-                    if (generic != null)
-                    {
-                        var instance = new GenericInstanceMethod(replacement);
-                        foreach (TypeReference argument in generic.GenericArguments) instance.GenericArguments.Add(argument);
-                        replacement = instance;
-                    }
-                    call.OpCode = OpCodes.Call;
-                    call.Operand = replacement;
-                    count++;
-                }
-        return count;
-    }
 }

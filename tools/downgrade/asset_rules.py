@@ -1,41 +1,14 @@
-"""Project rules for the exported assets and settings: each *_overlay function returns
-{path in the project: new content} for pipeline.asset_overlay, which runs them in order."""
+"""Huntdown's project rules for the exported assets and settings, and the tables it gives the kit's rules
+(vitakit.downgrade.rules.project): each *_overlay function returns {path in the project: new content} for the
+pipeline's asset_rules() (pipeline.py), which runs them in order."""
 
 import collections
 import re
 import sys
 from pathlib import Path
 
-from common import (
-    expect,
-    folder_meta,
-    game_data,
-    guid_for,
-    listing,
-    log,
-    meta_of,
-    scan,
-)
-
-
-def current_bytes(exported: Path, overlay: dict, relative: Path):
-    """A file as the rules before left it: its overlay entry, else the export's file. An overlay entry is
-    the file's bytes, or the Path of a file to copy; every rule reads entries through this, or
-    current_text, so it takes either."""
-    content = overlay.get(relative)
-    if content is None:
-        return (exported / relative).read_bytes()
-    return content.read_bytes() if isinstance(content, Path) else content
-
-
-def current_text(exported: Path, overlay: dict, relative: Path):
-    """current_bytes as text."""
-    return current_bytes(exported, overlay, relative).decode('utf-8')
-
-
-# HuntCompat's GUID in the project (pipeline.assembly_overlay writes its .meta with it).
-COMPAT_GUID = guid_for('plugin', 'HuntCompat')
-
+from vitakit.common import expect, listing, log, scan
+from vitakit.downgrade.rules import current_text
 
 # Rewired's PS Vita controller has one pair of shoulder buttons, which its Dual Analog Gamepad template
 # file maps to Left and Right Shoulder 2. Huntdown's joystick maps (MainScene's Rewired Input Manager)
@@ -132,21 +105,6 @@ PLATFORM_LINK_PRESERVE = {'vita': {'UnityEngine.PSVitaModule': ['UnityEngine.PSV
 # nothing in them found by name there. On the PS Vita, Rewired's Windows input (Rewired_Core looks its
 # initializer up by name only on Windows).
 PLATFORM_LINKED = {'vita': {'Rewired_Windows'}}
-
-
-def link_xml(assemblies: list, platform: str):
-    """The linker's link.xml for the platform; assemblies: the game's and the plugins' DLLs."""
-    kept = PLATFORM_LINK_PRESERVE.get(platform, {})
-    linked = PLATFORM_LINKED.get(platform, set())
-    lines = ['<linker>']
-    lines += [
-        f'  <assembly fullname="{dll.stem}" preserve="all"/>' for dll in sorted(assemblies) if dll.stem not in linked
-    ]
-    for assembly, types in sorted(kept.items()):
-        lines.append(f'  <assembly fullname="{assembly}">')
-        lines += [f'    <type fullname="{t}" preserve="all"/>' for t in sorted(types)]
-        lines.append('  </assembly>')
-    return '\n'.join([*lines, '</linker>', ''])
 
 
 # The audio import settings per platform: the game's load type -> (load type, compression format, quality;
@@ -248,14 +206,8 @@ def audio_overlay(exported: Path, platform: str):
     return overlay
 
 
-# Player settings whose 2018 defaults differ from the source version's behaviour.
-SETTING_RULES = {
-    # Unity 2019.3 removed the launch-time resolution dialog; 2018 shows it unless disabled.
-    'displayResolutionDialog': '0',
-    # The game ships without a player log (boot.config nolog); the port's test tools read it.
-    'usePlayerLog': '1',
-}
-# Per platform. The PS Vita player starts in power mode A, with the GPU at 111 MHz; mode C (2)
+# Player settings per platform, beside the kit's SETTING_RULES for every port (no resolution dialog, the player
+# log on), which were Huntdown's. The PS Vita player starts in power mode A, with the GPU at 111 MHz; mode C (2)
 # raises the GPU clock and gives up the camera and full screen brightness (The Drifter's port).
 PLATFORM_SETTING_RULES = {
     'vita': {'psp2PowerMode': '2'},
@@ -264,157 +216,11 @@ PLATFORM_SETTING_RULES = {
     'windows': {'productName': 'Huntdown 2018 port'},
 }
 
-# Quality settings per platform, written into every quality level. None: the game's data already has a level
-# for each platform (m_PerPlatformDefaultQuality: PSP2 2, Simple; Standalone 5, Fantastic).
-PLATFORM_QUALITY_RULES = {}
-
-# Physics settings. Newer Unity says when physics steps with m_SimulationMode (0: in FixedUpdate, the
-# game's), where 2018 has m_AutoSimulation, which the export writes as 0: physics would never step.
-PHYSICS_RULES = {'m_AutoSimulation': '1'}
+# Quality settings: none, the game's data already has a level for each platform (m_PerPlatformDefaultQuality: PSP2 2,
+# Simple; Standalone 5, Fantastic). Physics: the kit's PHYSICS_RULES (m_AutoSimulation 1, which the export writes as 0).
 
 # Audio settings per platform. The game has 32 real voices: in a busy fight on the PS Vita (3-3) sounds went
 # virtual, unheard, with 11-14 sources playing (a source's one-shots are voices of their own), and a player heard
 # automatic weapons drop out. 64 measured the same as 32 on the console (bench.sh 3-3, two runs each: 59.9 fps,
 # 16.7 ms a frame, UpdateAudio 0.6-0.8 ms, FMOD's clock at 1.000 of real time).
 PLATFORM_AUDIO_RULES = {'vita': {'m_RealVoiceCount': '64'}}
-
-
-# The export writes the game's productGUID as Unity 2022 does, a mapping of its four 32-bit words, which 2018.2
-# doesn't read: the editor then made a new random one at every build, into the project's settings and the
-# player's PlayerSettings, so no two builds were the same. Written in 2018's form, 32 hex digits, each word's
-# from its lowest four bits up.
-PRODUCT_GUID = re.compile(r'^  productGUID:\n((?:    data\[\d\]: \d+\n){4})', re.MULTILINE)
-
-
-def product_guid(text: str):
-    match = PRODUCT_GUID.search(text)
-    if not match:
-        sys.exit('ProjectSettings has no productGUID in the form the export writes (four data[] words)')
-    words = [int(word) for word in re.findall(r': (\d+)', match[1])]
-    digits = ''.join(f'{(word >> (4 * i)) & 15:x}' for word in words for i in range(8))
-    return text[: match.start()] + f'  productGUID: {digits}\n' + text[match.end() :]
-
-
-def settings_overlay(exported: Path, platform: str):
-    relative = Path('ProjectSettings') / 'ProjectSettings.asset'
-    text = (exported / relative).read_text(encoding='utf-8')
-    text = product_guid(text)
-    for key, value in {**SETTING_RULES, **PLATFORM_SETTING_RULES.get(platform, {})}.items():
-        text, count = re.subn(rf'^(  {key}:).*$', rf'\g<1> {value}', text, flags=re.MULTILINE)
-        if count == 0:
-            # Keys the source version no longer has; the file holds one PlayerSettings mapping.
-            text = text.rstrip('\n') + f'\n  {key}: {value}\n'
-        elif count > 1:
-            sys.exit(f'ProjectSettings has {count} entries for {key}')
-    overlay = {relative: text.encode('utf-8')}
-    quality_rules = PLATFORM_QUALITY_RULES.get(platform, {})
-    if quality_rules:
-        relative = Path('ProjectSettings') / 'QualitySettings.asset'
-        text = (exported / relative).read_text(encoding='utf-8')
-        for key, value in quality_rules.items():
-            # The levels' entries, indented under m_QualitySettings; the game has one level.
-            text, count = re.subn(rf'^(    {key}:).*$', rf'\g<1> {value}', text, flags=re.MULTILINE)
-            if count == 0:
-                sys.exit(f'QualitySettings has no {key}')
-        overlay[relative] = text.encode('utf-8')
-    relative = Path('ProjectSettings') / 'DynamicsManager.asset'
-    text = (exported / relative).read_text(encoding='utf-8')
-    for key, value in PHYSICS_RULES.items():
-        text, count = re.subn(rf'^(  {key}:).*$', rf'\g<1> {value}', text, flags=re.MULTILINE)
-        if count != 1:
-            sys.exit(f'DynamicsManager has {count} entries for {key}')
-    overlay[relative] = text.encode('utf-8')
-    audio_rules = PLATFORM_AUDIO_RULES.get(platform, {})
-    if audio_rules:
-        relative = Path('ProjectSettings') / 'AudioManager.asset'
-        text = (exported / relative).read_text(encoding='utf-8')
-        for key, value in audio_rules.items():
-            text, count = re.subn(rf'^(  {key}:).*$', rf'\g<1> {value}', text, flags=re.MULTILINE)
-            if count != 1:
-                sys.exit(f'AudioManager has {count} entries for {key}')
-        overlay[relative] = text.encode('utf-8')
-    return overlay
-
-
-NATIVE_PLUGIN_META = """fileFormatVersion: 2
-guid: {guid}
-PluginImporter:
-  serializedVersion: 2
-  iconMap: {{}}
-  executionOrder: {{}}
-  isPreloaded: 0
-  isOverridable: 0
-  platformData:
-  - first:
-      Any:
-    second:
-      enabled: 0
-      settings: {{}}
-  - first:
-      Editor: Editor
-    second:
-      enabled: 1
-      settings:
-        CPU: x86_64
-        OS: Windows
-  - first:
-      Standalone: Win64
-    second:
-      enabled: 1
-      settings:
-        CPU: AnyCPU
-  userData:
-  assetBundleName:
-  assetBundleVariant:
-"""
-
-
-def native_plugin_overlay(game: Path):
-    """AssetRipper exports managed code only; carry the game's 64-bit native plugins over (Rewired's
-    DirectInput; not Steam's, which the stubbed Steamworks never loads) for Windows players."""
-    source = game_data(game) / 'Plugins' / 'x86_64'
-    folder = Path('Assets') / 'Plugins' / 'x86_64'
-    overlay = folder_meta(folder)
-    for dll in sorted(source.glob('*.dll')):
-        if dll.stem.startswith('steam_api'):  # Steamworks is stubbed (pipeline.STUBBED_ON)
-            continue
-        overlay[folder / dll.name] = dll.read_bytes()
-        overlay[meta_of(folder / dll.name)] = NATIVE_PLUGIN_META.format(guid=guid_for('native', dll.name)).encode()
-    log('Native plugins: ' + ', '.join(p.name for p in overlay if p.suffix == '.dll'))
-    return overlay
-
-
-# Textures as the game shipped them. The export writes each texture's format in its .meta (textureFormat, at the
-# importer's top level) but imports it compressed ("automatic", textureCompression 2: DXT5 or DXT1). The game ships
-# 695 of its 707 textures uncompressed (RGBA32, RGB24), and draws its text by copying glyphs on the GPU
-# (Graphics.CopyTexture) from the font and button textures into RGBA32 ones, which only works between the same
-# formats: compressed, every copy failed and the menus' text, the HUD's numbers and the button prompts were blank.
-# A texture the game shipped uncompressed is imported uncompressed (textureCompression 0) on every platform, which
-# also keeps the pixel art's exact colours; the twelve it shipped as DXT stay compressed.
-UNCOMPRESSED_TEXTURE_FORMATS = {1, 2, 3, 4, 5, 7, 9, 13, 14, 15, 16, 17, 18, 19, 20}
-TEXTURE_FORMAT = re.compile(r'^  textureFormat: (-?\d+)$', re.MULTILINE)
-TEXTURE_COMPRESSION = re.compile(r'^(    textureCompression: )\d+$', re.MULTILINE)
-
-
-def texture_compression_overlay(exported: Path, overlay: dict):
-    """The textures the game shipped uncompressed, imported uncompressed (see UNCOMPRESSED_TEXTURE_FORMATS)."""
-    result, kept = {}, 0
-    for relative, stat in listing(exported / 'Assets').items():
-        if stat is None or relative.suffix != '.meta' or relative.suffixes[-2:-1] != ['.png']:
-            continue
-        path = Path('Assets') / relative
-        text = current_text(exported, overlay, path)
-        match = TEXTURE_FORMAT.search(text)
-        if not match or 'TextureImporter:' not in text:
-            continue
-        if int(match[1]) not in UNCOMPRESSED_TEXTURE_FORMATS:
-            kept += 1
-            continue
-        new, count = TEXTURE_COMPRESSION.subn(r'\g<1>0', text)
-        if not count:
-            sys.exit(f'{path}: a TextureImporter without textureCompression, which texture_compression_overlay sets')
-        if new != text:
-            result[path] = new.encode('utf-8')
-    expect(len(result), 650, 'textures imported uncompressed, as the game shipped them')
-    log(f'Textures: {len(result)} imported uncompressed as the game shipped them; {kept} kept compressed')
-    return result
