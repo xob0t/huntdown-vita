@@ -31,8 +31,8 @@ using UnityEngine;
 // more than KeeperGap (1 s) late counts. A suspend can also freeze the keeper part way through a check (in MRB's
 // port it set the clocks 10 ms before Unity's focus event, the system's resume clocks still in place), so each
 // check is stamped with the time its wait ended, before anything that can block (the Hold test, the lock), and
-// each set first checks that the stamp is under a second old by the wall clock (Stale; PowerWatch.Wall, the
-// real-time clock, as this player has no DateTime.UtcNow). A suspend between that
+// each set first checks that the stamp is under a second old by the wall clock, and not ahead of it (Stale;
+// PowerWatch.Wall, the real-time clock, as this player has no DateTime.UtcNow), and that no hold began since (Blocked). A suspend between that
 // test and the system call itself can't be ruled out from here. A check that throws is skipped and logged (again
 // only when the exception type changes), and the keeper goes on; before, the first exception ended the thread.
 // Lines: "keeper back after <s> s", "held" once per hold, "hold over" with the clocks it finds, "check cut by a
@@ -118,11 +118,20 @@ namespace HuntCompat
         // never stale.
         [ThreadStatic] static long checkStarted;
 
-        // The keeper's current check started over a second ago by the wall clock: the app was suspended part way
-        // through it. Asked just before each set.
+        // The keeper's current check started over a second ago by the wall clock, or the clock now reads before it
+        // (stepped back, a time sync at a wake): the app was suspended part way through it.
         static bool Stale()
         {
-            return checkStarted != 0 && PowerWatch.Wall() - checkStarted > TimeSpan.TicksPerSecond;
+            if (checkStarted == 0) return false;
+            long age = PowerWatch.Wall() - checkStarted;
+            return age < 0 || age > TimeSpan.TicksPerSecond;
+        }
+
+        // Asked just before each set: the keeper's check is stale, or a hold began since it passed the Hold test
+        // (Unity's pause or focus event on the main thread, a watcher's wake). The main thread's sets are never held.
+        static bool Blocked()
+        {
+            return checkStarted != 0 && (Stale() || PowerWatch.Hold);
         }
 
         static void Keep()
@@ -139,7 +148,7 @@ namespace HuntCompat
                 checkStarted = now;
                 try
                 {
-                    if (gap >= KeeperGap)
+                    if (Math.Abs(gap) >= KeeperGap)  // late, or the wall clock stepped back
                     {
                         PowerWatch.Resumed();
                         Debug.Log("CLOCK keeper back after " + gap.ToString("F1", CultureInfo.InvariantCulture) + " s at " + PowerWatch.Now() +
@@ -157,9 +166,11 @@ namespace HuntCompat
                     {
                         if (held && !Stale()) Debug.Log("CLOCK hold over at " + PowerWatch.Now() + ", checking the clocks: " + (Describe() ?? "?"));
                         held = false;
-                        if (keepArm && !Stale()) keepArm = Apply(null);
+                        // A clock that fails stops being kept, unless a suspend cut the check (a set or its readback
+                        // that failed across a wake says nothing about the clock).
+                        if (keepArm && !Blocked()) keepArm = Apply(null) || Stale();
                         for (int which = Gpu; which <= Xbar; which++)
-                            if (keepFixed[which] && !Stale()) keepFixed[which] = ApplyFixed(which, null);
+                            if (keepFixed[which] && !Blocked()) keepFixed[which] = ApplyFixed(which, null) || Stale();
                     }
                     if (Stale())
                     {
@@ -209,7 +220,7 @@ namespace HuntCompat
                     if (why != null) Debug.Log("CLOCK " + why + ": " + Names[which] + " " + before + " MHz, target " + goal);
                     return true;
                 }
-                if (Stale()) return true;  // a suspend part way through the keeper's check: Keep holds, the clock stays kept
+                if (Blocked()) return true;  // a suspend part way through the keeper's check, or a hold: the clock stays kept
                 int result = SetFixed(which, goal);
                 int after = GetFixed(which);
                 Debug.Log("CLOCK " + (why ?? "reset") + ": " + Names[which] + " " + before + " -> " + after + " MHz (target " + goal
@@ -310,7 +321,7 @@ namespace HuntCompat
                     if (why != null) Debug.Log("CLOCK " + why + ": ARM " + before + " MHz, target " + target);
                     return true;
                 }
-                if (Stale()) return true;  // a suspend part way through the keeper's check: Keep holds, the clock stays kept
+                if (Blocked()) return true;  // a suspend part way through the keeper's check, or a hold: the clock stays kept
                 int result = HuntClockSetArm(target);
                 int after = HuntClockGetArm();
                 Debug.Log("CLOCK " + (why ?? "reset") + ": ARM " + before + " -> " + after + " MHz (target " + target

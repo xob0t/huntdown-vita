@@ -36,13 +36,16 @@ namespace HuntCompat
     {
         // A jump of the wall clock this much past the thread's or frame's own wait counts as a suspend.
         const double GapSeconds = 4.0;
-        const double DefaultSettle = 5.0;
+        const double DefaultSettle = 5.0, MaxSettle = 3600.0;
 
         static bool started, quiet;
         static volatile bool paused, unfocused;
         static long holdUntil;  // Wall ticks; Interlocked
         static double settle = DefaultSettle;
         static volatile bool noRtc;
+        // Wall's fallback: the process's time since the class loaded, from the real-time clock's reading at Install.
+        static readonly System.Diagnostics.Stopwatch since = System.Diagnostics.Stopwatch.StartNew();
+        static long fallbackBase;
         long lastFrame;
         float lastRealtime;
 
@@ -57,7 +60,9 @@ namespace HuntCompat
         }
 
         // The wall clock in DateTime ticks (UTC), which runs on while the console sleeps: the real-time clock on the
-        // PS Vita, DateTime.UtcNow if that fails (logged once; the watching is then blind to a sleep there).
+        // PS Vita. If that fails (logged once), the process's time from then on: it stands still in a sleep, so only
+        // Unity's focus and pause events see one, but it runs, so a hold still ends. (This player's DateTime.UtcNow
+        // stands still: a hold measured on it would never end.)
         internal static long Wall()
         {
             if (!noRtc)
@@ -74,9 +79,9 @@ namespace HuntCompat
                     failure = e.GetType().Name + ": " + e.Message;
                 }
                 noRtc = true;
-                Debug.Log("HUNT_POWER no real-time clock (" + failure + "), DateTime.UtcNow instead: a sleep goes unseen");
+                Debug.Log("HUNT_POWER no real-time clock (" + failure + "), the process's time instead: only focus and pause events see a sleep");
             }
-            return DateTime.UtcNow.Ticks;
+            return fallbackBase + since.Elapsed.Ticks;
         }
 
         // The seconds between two Wall readings.
@@ -137,7 +142,8 @@ namespace HuntCompat
             if (!HuntFlags.Vita || started) return;
             started = true;
             float value = HuntFlags.Number(args, "-hunt-clock-settle", (float)DefaultSettle);
-            settle = value >= 0f ? value : DefaultSettle;
+            settle = value >= 0f && value <= MaxSettle ? value : DefaultSettle;  // NaN and out of range: the default
+            fallbackBase = Wall() - since.Elapsed.Ticks;  // before any thread reads it
             quiet = HuntFlags.Value(args, "-hunt-power-log") == "off";
             var host = new GameObject("HuntPowerWatch");
             DontDestroyOnLoad(host);
@@ -156,9 +162,10 @@ namespace HuntCompat
                 long now = Wall();
                 double gap = Seconds(last, now) - 1.0;
                 last = now;
-                if (gap < GapSeconds) continue;
+                if (Math.Abs(gap) < GapSeconds) continue;  // a step back as well (a time sync at a wake)
                 Resumed();
-                Line("HUNT_POWER thread back after " + gap.ToString("F1", CultureInfo.InvariantCulture) + " s at " + Now());
+                Line("HUNT_POWER thread back after " + gap.ToString("F1", CultureInfo.InvariantCulture) + " s at " + Now() +
+                     (gap < 0 ? " (the wall clock stepped back)" : ""));
             }
         }
 
@@ -175,24 +182,26 @@ namespace HuntCompat
             float realtime = Time.realtimeSinceStartup, step = realtime - lastRealtime;
             lastFrame = now;
             lastRealtime = realtime;
-            if (gap < GapSeconds) return;
-            if (gap > step + GapSeconds) Resumed();  // not a long loading frame: the wall clock ran on without the app
+            if (Math.Abs(gap) < GapSeconds) return;
+            // Not a long loading frame: the wall clock ran on without the app, or stepped back (a time sync at a wake).
+            if (gap < 0 || gap > step + GapSeconds) Resumed();
             Line("HUNT_POWER main thread back after " + gap.ToString("F1", CultureInfo.InvariantCulture) + " s at " + Now() + " (frame " +
                  Time.frameCount + ", realtimeSinceStartup +" + step.ToString("F1", CultureInfo.InvariantCulture) + " s)");
         }
 
+        // The deadline goes in before the flag clears, so Hold has no moment between the two.
         void OnApplicationPause(bool pause)
         {
-            paused = pause;
             if (!pause) Resumed();
+            paused = pause;
             Line("HUNT_POWER pause " + (pause ? "on" : "off") + " at " + Now() + " (t=" +
                  Time.realtimeSinceStartup.ToString("F1", CultureInfo.InvariantCulture) + ")");
         }
 
         void OnApplicationFocus(bool focus)
         {
-            unfocused = !focus;
             if (focus) Resumed();
+            unfocused = !focus;
             Line("HUNT_POWER focus " + (focus ? "on" : "off") + " at " + Now() + " (t=" +
                  Time.realtimeSinceStartup.ToString("F1", CultureInfo.InvariantCulture) + ")");
         }

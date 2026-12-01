@@ -116,15 +116,15 @@ Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApp
 The wall clock for that is the console's real-time clock, `sceRtcGetCurrentTick`, read through an `__Internal` P/Invoke (libil2cpp already links it).
 This player has no `DateTime.UtcNow` (it reads 1601, see `compat/Saves.cs`), and its `Stopwatch` and `realtimeSinceStartup` are the process's time, which stands still while the console sleeps.
 Mother Russia Bleeds' port, on Unity 5.3, reads `DateTime.UtcNow` instead.
-
+If the real-time clock can't be read (logged once), PowerWatch falls back to the process's time: holds still end, but only Unity's focus and pause events see a sleep.
 
 - The keeper makes no scePower call while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5) of a refocus, a resume or a jump of the wall clock. `compat/PowerWatch.cs` watches for the jump from a thread of its own (its 1 s wait 4 s or more late) and on the main thread (a frame 4 s or more apart by the wall clock, beyond what `realtimeSinceStartup` moved).
-- The keeper's own test is tighter: its 2 s wait more than 1 s late counts as a wake.
-- Each check is stamped with the time that wait ended, before the hold test and the lock, and a set happens only while the stamp is under a second old by the wall clock. A check cut by a suspend makes no set and starts a hold. A suspend in the instant between that test and the system call itself can't be ruled out from C#; only the native plugin could close that gap, and it is left as it is.
+- The keeper's own test is tighter: its 2 s wait more than 1 s late counts as a wake. A wall clock that steps back by as much (or 4 s for the watchers) counts too, as a time sync at a wake would.
+- Each check is stamped with the time that wait ended, before the hold test and the lock, and a set happens only while the stamp is under a second old by the wall clock and not ahead of it, and no hold has begun since the check passed the hold test (a focus or pause event on the main thread). A check cut by a suspend makes no set and starts a hold, and a set or its readback that fails across a wake doesn't stop that clock being kept. A suspend in the instant between that test and the system call itself can't be ruled out from C#; only the native plugin could close that gap, and it is left as it is.
 - A hold whose deadline is more than the settle time ahead (the wall clock stepped back, say a time sync once Wi-Fi is back) starts again from that moment, so a step back neither ends it early nor stretches it.
 - A check that throws is skipped and logged (`CLOCK check failed`, again only when the exception type changes), and the keeper goes on; a failure across a wake starts a hold. Before, the first exception ended the keeper thread, and the clocks were never kept again.
 - Only the keeper is held. The first set, at start, runs on the main thread before the keeper starts.
-- The log's writer tries a failed write again every second for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. If it gives up, later lines are dropped instead of piling up in memory. Before, a line that failed three times in 0.6 s was lost.
+- The log's writer tries a failed write again every second for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. The stall dump's flush writes those kept lines too, and tries again within its 3 s. If it gives up, later lines are dropped instead of piling up in memory. Before, a line that failed three times in 0.6 s was lost.
 
 What the log shows of a sleep: `HUNT_POWER pause on|off` and `focus on|off` (Unity's events), `thread back after <s> s` (PowerWatch's thread) and `main thread back after <s> s`, each with the time of day in UTC, and from the keeper `CLOCK keeper back after <s> s`, `held`, `hold over` with the clocks it finds (ARM/GPU/bus/crossbar in MHz), `check cut by a suspend`, and `reset` when it sets them.
 A log pulled after a hang says how far the resume got.
@@ -196,7 +196,7 @@ uv run tools/downgrade/vita.py args --
 | `-hunt-cpu-mhz <n>` | The ARM clock to keep. Default 444, the highest an application may set; it only raises the clock. 0 leaves the power mode's 333. `compat/Clock.cs`. |
 | `-hunt-gpu-mhz <n>` | The GPU clock to keep: 41, 55, 111, 166 or 222. Default 222; 0 leaves the power mode's 166. |
 | `-hunt-xbar-mhz <n>` | The GPU crossbar clock to keep, 111 or 166. Default 0, which leaves it as it is. |
-| `-hunt-clock-settle <s>` | After a wake from sleep (a refocus, a resume or a jump of the wall clock), how long the clock keeper waits before it sets the clocks again. Default 5. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
+| `-hunt-clock-settle <s>` | After a wake from sleep (a refocus, a resume or a jump of the wall clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
 | `-hunt-power-log off` | No HUNT_POWER lines (focus, pause and wall-clock jumps); the keeper's hold stays. |
 | `-hunt-culture invariant\|system\|<name>` | The culture numbers and dates use. The PS Vita's default is invariant. `compat/Settings.cs`. |
 | `-hunt-log-sync` | Write the log on the thread that logs instead of the log's own thread. HUNT_LOG_SLOW marks writes of 150 ms or more. `compat/ProbeFiles.cs`. |
