@@ -1,17 +1,13 @@
 Third-party notices
 
-The rest of this repository is under the MIT license in LICENSE. The files below are not.
+This repository is under the MIT license in LICENSE.
 
+The pipeline depends on vita-port-kit (https://github.com/xob0t/vita-port-kit), which ships
+third-party components under their own licenses (see vita-port-kit's THIRD_PARTY_NOTICES):
 
-tools/downgrade/patches/uscsandbox-swizzle.patch
-tools/downgrade/patches/uscsandbox-staterefs.patch
-tools/downgrade/patches/uscsandbox-tiers.patch
-
-These patches change USCSandbox (https://github.com/nesrak1/USCSandbox), which has no license
-file of its own and reworks code from AssetRipper, under the GNU General Public License version 3.
-The patches are offered under the GNU General Public License version 3 (GPL-3.0), like the code
-they modify, and are not covered by the MIT license of the rest of this repository.
-
-The repository holds no USCSandbox code. The pipeline downloads USCSandbox at a pinned commit
-(common.USCSANDBOX_COMMIT in tools/downgrade/common.py) and applies the patches on the machine that
-builds (shader_rules.uscsandbox).
+- USCSandbox patches (uscsandbox-swizzle.patch, uscsandbox-staterefs.patch,
+  uscsandbox-tiers.patch), offered under the GNU General Public License version 3 (GPL-3.0)
+  for USCSandbox (https://github.com/nesrak1/USCSandbox). The pipeline downloads USCSandbox
+  at a pinned commit into the shared tools folder and applies the patches there
+  (vitakit.downgrade.rules.shaders.uscsandbox).
+- The HEVAG encoding table in vitakit.builder.hevag, from vgmstream.

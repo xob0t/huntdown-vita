@@ -5,29 +5,15 @@ description = "Translate Huntdown's PC build into a Unity 2018.2 project for the
 license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
-    # FFmpeg's decoders, for the game's VP8 videos (video_rules.py).
-    "av>=19.0.1",
-    "dnfile>=0.18.0",
-    "lz4>=4.4.5",
-    "numpy>=2.5.3",
-    "pillow>=12.3.0",
-    "pycryptodome>=3.24.0",
-    # vita.py crashes --pull reads the dump with vita-parse-core, which imports elftools.common.py3compat;
-    # later releases removed it.
-    "pyelftools==0.29",
-    "pyyaml>=6.0.3",
-    "quicktex>=0.3.1",
-    "rich>=15.0.0",
-    "soundfile>=0.14.0",
-    # Downloads check TLS with Windows' certificate store (common.py): a fresh Windows fetches root
-    # certificates on first use, so Python's own copy of the store lacks some (archive.org's).
-    "truststore>=0.10",
-    # The exported project's texture and atlas data; pinned to the version the rules were written against.
-    "unitypy==1.25.3",
+    # vita-port-kit: the pipeline engine, the builder, setup, the console tools and their packages.
+    "vitakit",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+vitakit = { git = "https://github.com/xob0t/vita-port-kit", rev = "59ac8d784e1dab85876b0cf9f699247646ab3952" }
 
 [dependency-groups]
 dev = [
@@ -91,7 +77,5 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# The builder's class builders and hooks share one signature, (build, file_name, guid, file_id, asset), and
-# use what they need of it; its caches (pickle) and YAML (BaseLoader, strings only) are its own files; its
-# check scripts count what UnityPy can't read instead of stopping.
-"tools/builder/*" = ["ARG001", "ARG002", "ARG005", "S301", "S314", "S506", "BLE001", "S112"]
+# The Pipeline subclass names its parts as class attributes, lists and dicts the kit's engine only reads.
+"tools/downgrade/pipeline.py" = ["RUF012"]

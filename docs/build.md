@@ -8,7 +8,6 @@ It writes the export and the Unity projects to `work/`, the players and the VPK 
 Prose here is one sentence per line, so a diff shows only the sentences that changed.
 
 You need Windows 10 or 11 on x64, and Huntdown from Steam or GOG.
-Put the repository in a short folder such as `C:\huntdown` (see [When something fails](#when-something-fails)).
 With [uv](https://docs.astral.sh/uv/) installed, the short version is:
 
 ```powershell
@@ -44,8 +43,8 @@ In this order, it:
 
 - Runs `uv sync` for the Python packages.
 - For the Windows players, and with `--vita --unity`, installs the Unity 2018.2.19f1 editor into `%LOCALAPPDATA%\Unity\Editors\2018.2.19f1`, with the Windows IL2CPP module for `--il2cpp` and the PS Vita module for `--vita --unity`.
-- With `--vita`, downloads the editor's and the PS Vita module's installers and extracts what the pipeline and the builder read (CGIncludes, the engine and class libraries, IL2CPP, the built-in resources, the PS Vita player), about 1.2 GB, into `tools/external/unity-2018.2.19f1`, with 7-Zip: an installed one, or 7-Zip's own package from GitHub. Nothing is installed or run. It also installs the current Visual C++ runtime when Windows has an older one: the builder's texture encoder crashes in the 2015 runtime that Unity 2018's installer brings.
-- Downloads AssetRipper 2.0.0 into `tools/external/assetripper-2.0.0`, the .NET 8 SDK 8.0.425 into `tools/external/dotnet`, and Mono.Cecil 0.10.0-beta6 from NuGet.
+- With `--vita`, downloads the editor's and the PS Vita module's installers and extracts what the pipeline and the builder read (CGIncludes, the engine and class libraries, IL2CPP, the built-in resources, the PS Vita player), about 1.2 GB, into `%LOCALAPPDATA%\vita-port-kit\unity-2018.2.19f1` (shared across ports; `VITA_PORT_KIT_HOME` overrides the folder), with 7-Zip: an installed one, or 7-Zip's own package from GitHub. Nothing is installed or run. It also installs the current Visual C++ runtime when Windows has an older one: the builder's texture encoder crashes in the 2015 runtime that Unity 2018's installer brings.
+- Downloads AssetRipper 2.0.0 into `%LOCALAPPDATA%\vita-port-kit\assetripper-2.0.0`, the .NET 8 SDK 8.0.425 into `%LOCALAPPDATA%\vita-port-kit\dotnet-8.0.425`, and Mono.Cecil 0.10.0-beta6 into `%LOCALAPPDATA%\vita-port-kit\mono.cecil-0.10.0-beta6` from NuGet.
 - Finds [the game](#the-game).
 - With `--vita`, installs [the PS Vita SDK](#the-ps-vita-sdk), and with `--unity` its tools.
 - When it installed the editor: removes the editor's license checks ([the Unity license](#the-unity-license)), turns on the editor's local cache server (Preferences > Cache Server: Local, 40 GB) unless you set that preference yourself (it is a setting of every Unity editor on the machine; `--no-cache-server` leaves it alone), and starts the editor once in batch mode.
@@ -60,12 +59,12 @@ Installers that need administrator rights ask for them.
 | `--vita` | The PS Vita build: extract Unity's files from its installers (no editor) and install the PS Vita SDK. |
 | `--unity` | With `--vita`, what the editor's PS Vita build (`pipeline.py build --unity`) needs instead: the editor and its PS Vita module, Target Manager Server, Publishing Tools, and the license check. |
 | `--vita-sdk <path>` | Use your own PS Vita SDK, an archive or a folder, instead of the download. Implies `--vita`. |
-| `--vita-sdk-dir <dir>` | Extract the archive or copy the folder here. The default for an archive is `C:\vitasdk`; a folder is used where it is. |
+| `--vita-sdk-dir <dir>` | Extract the archive or copy the folder here. The default for an archive is `%LOCALAPPDATA%\vita-port-kit\psp2-sdk`; a folder is used where it is. |
 | `--vita-host <address>` | Set `HUNT_VITA_HOST`, the console's address, for `vita.py`. |
 | `--game <folder>` | Set `HUNT_GAME` to this copy of the game. |
 | `--yes`, `-y` | Accept every offer (setting a variable for a game or SDK it found, running the SDK's tool installers). Without a terminal to ask in, setup declines and says to rerun with `--yes`. |
 | `--dry-run` | Report what setup would do, and change nothing. |
-| `--keep-downloads` | Keep the installers and archives in `work/installers`. |
+| `--keep-downloads` | Keep the installers and archives in `%LOCALAPPDATA%\vita-port-kit\downloads`. |
 | `--no-unigate` | Keep the editor's license checks, for an editor with a license of its own. `build.py` takes it too. |
 | `--no-cache-server` | Leave the editor's cache server preference as it is. |
 | `--skip-license-check` | Don't start the editor at the end. |
@@ -84,12 +83,12 @@ The tools also look in `C:\GOG Games\Huntdown`, and setup finds a GOG install el
 
 The rules were written for Steam build 20193748 and checked on GOG 1.227, both made with Unity 2019.4.13f1. GOG's is the game's older build 277 (Steam's is 279): it has no Steamworks.NET and no analytics, and lacks a few of the later fixes, such as the footstep sounds in water.
 The doctor tells it from other releases by the hash of `Huntdown_Data\Managed\Assembly-CSharp.dll`.
-Steamworks.NET is replaced with a stub (`STUBBED_ON` in `pipeline.py`), so no player signs in to Steam (GOG's release has no Steamworks.NET).
+Steamworks.NET is replaced with a stub (`stubbed_on` in `tools/downgrade/pipeline.py`), so no player signs in to Steam (GOG's release has no Steamworks.NET).
 
 ### The PS Vita SDK
 
-With `--vita`, setup looks for an SDK in `SCE_PSP2_SDK_DIR`, in `C:\vitasdk` and in the SCE folder.
-If it finds none, it downloads `PSVITA.zip` (350 MB) from archive.org's [copy of the SDK 3.570 DevNet release](https://archive.org/details/psvita-sdk-3.570-devnet-full), extracts it to `C:\vitasdk\PSVITA\sdk`, and applies Sony's `psp2cgc` and `libc` patches from the same item, which bring it to 3.570.071.
+With `--vita`, setup looks for an SDK in `SCE_PSP2_SDK_DIR`, in `%LOCALAPPDATA%\vita-port-kit\psp2-sdk`, in `C:\vitasdk` (looked in if already present, never written) and in the SCE folder.
+If it finds none, it downloads `PSVITA.zip` (350 MB) from archive.org's [copy of the SDK 3.570 DevNet release](https://archive.org/details/psvita-sdk-3.570-devnet-full), extracts it to `%LOCALAPPDATA%\vita-port-kit\psp2-sdk\sdk`, and applies Sony's `psp2cgc` and `libc` patches from the same item, which bring it to 3.570.071.
 An SDK passed with `--vita-sdk` must be 3.570 or later and have the tools Unity checks for before a build (`psp2snc`, `psp2ld`, `arm-eabi-as`, `psp2snarl`, `psp2bin` and `psp2psarc`).
 
 The builder uses the SDK alone.
@@ -104,16 +103,16 @@ Shells opened before that don't see them; `build.py` reads both from the registr
 
 Only the editor's builds need this: the Windows players, and the PS Vita app with `--unity`.
 They run the editor in batch mode, and Unity hides the PS Vita target unless the license includes console access.
-So setup patches `Unity.exe` with [unigate](https://github.com/xob0t/unigate), downloaded at a pinned commit into `tools/external/unigate`, which keeps the original beside it.
+So setup patches `Unity.exe` with [unigate](https://github.com/xob0t/unigate), downloaded at a pinned commit into `%LOCALAPPDATA%\vita-port-kit\unigate-e16b3b08915d`, which keeps the original beside it.
 Close Unity before you run setup, since Windows can't write the `Unity.exe` of a running editor.
 With a license of your own, pass `--no-unigate`.
 To undo the patch, close Unity and run:
 
 ```powershell
-uv run tools/external/unigate/unigate.py --editor "$env:LOCALAPPDATA\Unity\Editors\2018.2.19f1\Editor" --restore
+uv run "$env:LOCALAPPDATA\vita-port-kit\unigate-e16b3b08915d\unigate.py" --editor "$env:LOCALAPPDATA\Unity\Editors\2018.2.19f1\Editor" --restore
 ```
 
-Setup then starts the editor once with an empty project, which takes about a minute, and remembers a pass in `work/license-check.ok` until the editor changes.
+Setup then starts the editor once with an empty project, which takes about a minute, and remembers a pass in `%LOCALAPPDATA%\vita-port-kit\license-check.ok` until the editor changes.
 `uv run tools/setup.py doctor --license` checks again.
 
 ### Checking the setup
@@ -179,7 +178,7 @@ uv run tools/downgrade/pipeline.py quickcode                 # code changes only
 For Windows players, pass `--platform windows` to `code`, `link`, `project` and `build`, and `--backend il2cpp` to `build` for IL2CPP.
 `loadcheck` loads every rewritten type and compiles every method under the 2018 Mono, so it needs a Windows Mono player.
 `build --unity --development` makes Unity's development player.
-`build --unity --scenes <a,b>` makes a test build of only some of the build settings' scenes into `builds/hunt-2018.2.19f1-vita-scenes`; Huntdown's build has two scenes, and its levels are AssetBundles.
+`build --unity --scenes <a,b>` makes a test build of only some of the build settings' scenes into `builds/hunt-2018.2.19f1-vita-unity-scenes`; Huntdown's build has two scenes, and its levels are AssetBundles.
 `--game <folder>` reads the game from another folder.
 
 Other jobs on the machine share `work/`, `builds/` and `artifacts/`, so run each stage under a build lock:
@@ -198,10 +197,11 @@ For a code change (the rewriter or HuntCompat) to the builder's build, `tools/bu
 ### Build switches
 
 These environment variables change what a stage writes.
-The list is `BUILD_SWITCHES` in `tools/downgrade/common.py`, and there is one:
+`vita-port-kit` registers `HUNT_GFX_JOBS`, and `tools/downgrade/pipeline.py` adds `HUNT_PROF`:
 
 | Variable | Values | Default | Read by | What it does |
 | --- | --- | --- | --- | --- |
+| `HUNT_PROF` | `0`, `1` | `0` | `code`, `project`, `quickcode` | Times the game's frame methods for `HUNT_PROF` lines in the log (`docs/vita.md`). |
 | `HUNT_GFX_JOBS` | `on`, `off` | `on`, PS Vita only | `build`, `quickcode` | Writes `gfx-enable-gfx-jobs=1` into the PS Vita build's `Media/boot.config`, so Unity's job workers record the camera's draws beside the render thread. The 2018.2 editor has no setting for it on the PS Vita. `off` leaves it out. |
 
 `pipeline.py` stops before any stage on a value a switch doesn't take, and each stage logs the values in effect.
@@ -222,16 +222,17 @@ The list is `BUILD_SWITCHES` in `tools/downgrade/common.py`, and there is one:
 Most of a builder run is encoding the sound into the bundles; most of a first editor build is the editor importing the game's 3,868 sound clips for the target, on one thread.
 A change that makes the editor import every clip again takes as long.
 
-A first `uv run build.py` from the release ZIP left 6.4 GB in the folder: 2.8 GB of work files, 1.5 GB in `builds/` (the build and its 521 MB VPK), 2.0 GB of tools in `tools/external` (Unity's files among them) and 0.2 GB of Python packages.
+A first `uv run build.py` leaves about 4.5 GB in the repository folder (2.8 GB of work files, 1.5 GB in `builds/` with the 521 MB VPK, and 0.2 GB of Python packages) and about 2.0 GB of shared tools in `%LOCALAPPDATA%\vita-port-kit` (Unity's extracted files, AssetRipper, .NET 8 SDK, Mono.Cecil, shared across ports).
 The doctor asks for about 13 GB free on the repository's drive for a first PS Vita or Mono build, 14 GB for IL2CPP, and 4 to 5 GB for a rebuild, plus 3 GB for the export when several targets are built at once; those figures, carried over from Crow Country's port, leave room for the editor's builds.
 The editor with its modules wants another 5 GB in `%LOCALAPPDATA%`, and the PS Vita SDK takes about 0.6 GB.
 
 ### Reproducible outputs
 
 Two builds of the same tree aim to give the same files.
-`pipeline.reproducible_assembly` sets the time stamp, module ID and GUID of the assemblies the pipeline compiles, since the .NET Framework's `csc` has no `/deterministic`.
-`pipeline.reproducible_player_data` sorts the lists the editor writes in another order on each build in `globalgamemanagers`, and derives its build GUID from the content; the `[RuntimeInitializeOnLoadMethod]` methods then run in a fixed order, HuntCompat's first.
-`asset_rules.product_guid` fixes the project's `productGUID`, and `package` gives every file in the VPK the same date and attributes.
+`vitakit.downgrade.pipeline.reproducible_assembly` sets the time stamp, module ID and GUID of the assemblies the pipeline compiles, since the .NET Framework's `csc` has no `/deterministic`.
+`vitakit.downgrade.pipeline.reproducible_player_data` sorts the lists the editor writes in another order on each build in `globalgamemanagers`, and derives its build GUID from the content; the `[RuntimeInitializeOnLoadMethod]` methods then run in a fixed order, HuntCompat's first.
+`vitakit.downgrade.rules.project.product_guid` fixes the project's `productGUID`, and `package` gives every file in the VPK the same date and attributes.
+The app version in `param.sfo` (`APP_VER`) comes from the latest `vMAJOR.MINOR.PATCH` release tag reachable from `HEAD` (`vitakit.version`, e.g. `v1.2.3` -> `01.23`, or `01.00` without tags); release ZIPs built with `git archive` carry the tag in `VERSION` (expanded via `.gitattributes` `export-subst`).
 This repository has no tool that compares two builds.
 
 ## 3. Install the PS Vita app
@@ -245,17 +246,16 @@ After that, `vita.py sync` updates the app from the PC.
 `build.py` stops at the first failure and says what failed.
 Fix it and run `build.py` again: it picks up where it stopped.
 
-- "This folder's path is ... characters long": `build.py` and setup stop before the downloads when the repository's folder is deeper than 72 characters, and the doctor lists it as `Folder path`.
-  Unity 2018.2's `il2cpp.exe` is a .NET Framework program held to Windows' 260-character path limit, whatever Windows' long-path setting, and the longest header it reads is 186 characters below the folder.
-  From a deeper folder it died 20 minutes into a build with `PathTooLongException` ("The specified output path is too long to write generated files" in `work/builder/il2cpp/il2cpp.log`) behind an "il2cpp.exe has stopped working" dialog.
-  Move the whole folder to a short path such as `C:\huntdown` and run `build.py` again there.
-- The pipeline turns Windows' crash dialogs off for the tools it starts (`SetErrorMode`, which they inherit; `common.no_crash_dialogs`), so a tool that crashes exits rather than waiting behind "has stopped working", and its error is in its log and at the end of the output.
+- "This folder's path is ... characters long": `build.py` and setup stop before the downloads when the repository's folder is deeper than 121 characters, and the doctor lists it as `Folder path` (and `IL2CPP file paths` for Unity's extracted headers in `%LOCALAPPDATA%\vita-port-kit`).
+  Unity 2018.2's `il2cpp.exe` is a .NET Framework program held to Windows' 260-character path limit, whatever Windows' long-path setting, and the longest file a build writes is 137 characters below the folder.
+  Move the repository to a shorter folder (under your home directory, say) and run `build.py` again there.
+- The pipeline turns Windows' crash dialogs off for the tools it starts (`SetErrorMode`, which they inherit; `vitakit.common.no_crash_dialogs`), so a tool that crashes exits rather than waiting behind "has stopped working", and its error is in its log and at the end of the output.
 - Setup: a download whose hash doesn't match is deleted, and setup stops; run it again. "unigate could not patch" means Unity is running while the editor still needs the patch; close it. "To do" lines at the end are steps setup couldn't take, such as an offer you declined; `build.py` won't build until they are done.
 - The game: "another release than the rules were written for" means your `Assembly-CSharp.dll` differs from Steam build 20193748's and GOG 1.227's. It may still build; if a rule stops in `project`, update the game or have Steam or GOG Galaxy verify its files. "built with Unity ..., the rules expect 2019.4.13f1" has the same fix. If the doctor finds no `Huntdown.exe`, run `uv run tools/setup.py --game <folder>`.
-- `rip`: "AssetRipper did not start" or "AssetRipper export produced no project": check `tools/external/assetripper-2.0.0` and `artifacts/downgrade/assetripper.log`.
-- `project`: "No .NET 8 SDK" means `tools/external/dotnet` is missing; run setup. A rewriter failure names the assemblies that don't resolve, with its log in `artifacts/downgrade/rewrite-<version>-<platform>.log`. "expected at least ... The export changed or the rule no longer matches it" means a rule matched less than on the export it was written for, usually another release of the game.
+- `rip`: "AssetRipper did not start" or "AssetRipper export produced no project": check `%LOCALAPPDATA%\vita-port-kit\assetripper-2.0.0` and `artifacts/downgrade/assetripper.log`.
+- `project`: "No .NET 8 SDK" means `%LOCALAPPDATA%\vita-port-kit\dotnet-8.0.425` is missing; run setup. A rewriter failure names the assemblies that don't resolve, with its log in `artifacts/downgrade/rewrite-<version>-<platform>.log`. "expected at least ... The export changed or the rule no longer matches it" means a rule matched less than on the export it was written for, usually another release of the game.
 - `build` with the builder: each step names what it is on, and a failure prints the step and the file. UnityLinker's log is `work/builder/il2cpp/unitylinker.log`, IL2CPP's `work/builder/il2cpp/il2cpp.log`. [builder.md](builder.md) lists the checks that compare its output with the editor's.
-- `build` with the editor: the editor's log is `artifacts/downgrade/build-<version>-<platform>.log` (with `-il2cpp` or `-scenes` for those builds), and the pipeline prints a summary of it. A good build logs `DOWNGRADE_BUILD Succeeded errors=0`; the stage stops on any error in the build report and lists them, and they are also in `<player>.messages.txt` beside the player. "A Unity editor has ... open" means an editor still has the project open. If the editor stops at once, run `uv run tools/setup.py doctor --license`; a failed check leaves its log in `work/license-check.log`. If IL2CPP or the PS Vita steps fail, run `uv run tools/setup.py doctor --target vita`, from a new shell.
+- `build` with the editor: the editor's log is `artifacts/downgrade/build-<version>-<platform>.log` (with `-il2cpp` or `-scenes` for those builds), and the pipeline prints a summary of it. A good build logs `DOWNGRADE_BUILD Succeeded errors=0`; the stage stops on any error in the build report and lists them, and they are also in `<player>.messages.txt` beside the player. "A Unity editor has ... open" means an editor still has the project open. If the editor stops at once, run `uv run tools/setup.py doctor --license`; a failed check leaves its log in `%LOCALAPPDATA%\vita-port-kit\license-check.log`. If IL2CPP or the PS Vita steps fail, run `uv run tools/setup.py doctor --target vita`, from a new shell.
 - `quickcode`: "No saved PS Vita build to update" means there is no full editor build yet; run `pipeline.py build --unity` once.
 - Locks: "Held by another run" means another pipeline holds a build lock; `uv run tools/downgrade/lock.py status` shows who.
 - `vita.py`: "Set HUNT_VITA_HOST" means the console's address is not set; run `uv run tools/setup.py --vita-host <address>`.

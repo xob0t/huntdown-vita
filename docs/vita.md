@@ -33,13 +33,13 @@ On the console the app keeps its files in these folders:
 ## vita.py
 
 `tools/downgrade/vita.py` drives the installed app at the console's address.
-It reads `HUNT_VITA_HOST`, then `CROW_VITA_HOST`, then `DRIFTER_VITA_HOST`, so a console set up for Crow Country's or The Drifter's port works as it is.
+It reads `HUNT_VITA_HOST`, then `VITA_HOST`, then `CROW_VITA_HOST` and `DRIFTER_VITA_HOST` (`port.toml` `[vita] host_fallbacks`), so a console set up for another port works as it is.
 `uv run tools/setup.py --vita-host <address>` sets `HUNT_VITA_HOST`.
 
 What each command needs on the console:
 
-- `seed`, and `crashes --dump`, need no console.
-- `sync`, `log`, `args`, `files` and `crashes` need only an FTP server on port 1337, VitaShell's or vitacompanion's.
+- `crashes --dump` needs no console.
+- `sync`, `seed`, `log`, `args`, `files` and `crashes` need only an FTP server on port 1337, VitaShell's or vitacompanion's.
 - The others need vitacompanion's command server on port 1338.
 - `install`, `perf` and `shot` use commands the released vitacompanion lacks (`install`, `perf`, `screenshot`), from an extended build. They ask the console's `help` first and stop with a message when the command isn't there.
 
@@ -71,13 +71,13 @@ The flags can follow `args` directly or after `--`; both write the same line.
 | `crashes [--pull] [--thread NAME] [--dump FILE]` | List the crash dumps in `ux0:data`. See [Crash dumps](#crash-dumps). |
 | `reboot` | Reboot the console. |
 
-`--build` takes another build folder, such as `builds/hunt-2018.2.19f1-vita-scenes`.
+`--build` takes another build folder, such as `builds/hunt-2018.2.19f1-vita-unity-scenes`.
 
 ### Locks
 
-When several jobs share the console, take the `vita-device` lock first with `tools/downgrade/lock.py`. That lock is one file for every port on this machine, `%USERPROFILE%\.t3\vita-device.lock` (`VITA_DEVICE_LOCK` overrides it), so another port's run holds the console for this one too; start the holder text with the project's name (`huntdown: perf run of 3-3`). The `vita-build` and `pc-build` locks stay in this project's `work/`.
+When several jobs share the console, take the `vita-device` lock first with `tools/downgrade/lock.py`. That lock is one file for every port on this machine, `%LOCALAPPDATA%\vita-port-kit\vita-device.lock` (`VITA_DEVICE_LOCK` overrides it), so another port's run holds the console for this one too; start the holder text with the project's name (`huntdown: perf run of 3-3`). The `vita-build` and `pc-build` locks stay in this project's `work/`.
 A person at the console holds it as `user: <purpose>`.
-These commands refuse while someone else holds it: `sync`, `install`, `launch`, `quit`, `run`, `do`, `reboot` and `args`.
+These commands refuse while someone else holds it: `sync`, `seed`, `install`, `launch`, `quit`, `run`, `do`, `reboot` and `args`.
 Run them inside `lock.py run vita-device ...`, or set `HUNT_HOLDER=<your holder name>` after `lock.py take`.
 
 `sync`, `install` and `seed` read the build folder under the `vita-build` lock, so a `build` or `quickcode` can't rewrite the files while they go out.
@@ -107,31 +107,25 @@ A script that polls the console another way should send `vita.py do "nosleep on;
 
 ## Sleep and resume
 
-HuntCompat's clock keeper (`compat/Clock.cs`) checks the clocks every 2 s from a thread of its own and sets them through `scePowerSet*ClockFrequency` when they are off target, as they are after a resume.
+HuntCompat's clock keeper (`vita-port-kit`'s `compat/Clock.cs`) checks the clocks every 2 s from a thread of its own and sets them through `scePowerSet*ClockFrequency` when they are off target, as they are after a resume.
 In Mother Russia Bleeds' port, which has the same keeper, a power-button sleep and wake once hung the whole console: the game froze, Settings hung and Wi-Fi never came back.
 There the keeper's first call after a wake landed 0-2 s in, while the system was still restoring its own power state, and once a sleep froze the keeper part way through a check, so it set the clocks 10 ms before the game had its focus back.
-That port's fix (its PR #32) is carried over here; this port hasn't hung on a wake that we know of.
+`vita-port-kit`'s `compat/PowerWatch.cs` and `compat/Clock.cs` guard against that here; this port hasn't hung on a wake that we know of.
 
-Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake, so the wake is found afterwards.
-The wall clock for that is the console's real-time clock, `sceRtcGetCurrentTick`, read through an `__Internal` P/Invoke (libil2cpp already links it).
-This player has no `DateTime.UtcNow` (it reads 1601, see `compat/Saves.cs`), and its `Stopwatch` and `realtimeSinceStartup` are the process's time, which stands still while the console sleeps.
-Mother Russia Bleeds' port, on Unity 5.3, reads `DateTime.UtcNow` instead.
-If the real-time clock can't be read (logged once), PowerWatch falls back to the process's time: holds still end, but only Unity's focus and pause events see a sleep.
+Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake (and Vita3K sends no focus events).
+This player's IL2CPP runtime leaves `DateTime.UtcNow` frozen at 1601 (see `compat/Saves.cs`), while process time (`Stopwatch`, `Thread.Sleep`, `realtimeSinceStartup`) stands still while the console sleeps.
+So the keeper combines three guards:
 
-- The keeper makes no scePower call while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5) of a refocus, a resume or a jump of the wall clock. `compat/PowerWatch.cs` watches for the jump from a thread of its own (its 1 s wait 4 s or more late) and on the main thread (a frame 4 s or more apart by the wall clock, beyond what `realtimeSinceStartup` moved).
-- The keeper's own test is tighter: its 2 s wait more than 1 s late counts as a wake. A wall clock that steps back by as much (or 4 s for the watchers) counts too, as a time sync at a wake would.
-- Each check is stamped with the time that wait ended, before the hold test and the lock, and a set happens only while the stamp is under a second old by the wall clock and not ahead of it, and no hold has begun since the check started (a count of the holds begun, so even one already over counts), such as a focus or pause event on the main thread. A check cut by a suspend makes no set and starts a hold, and a set or its readback that fails across a wake doesn't stop that clock being kept. A suspend in the instant between that test and the system call itself can't be ruled out from C#; only the native plugin could close that gap, and it is left as it is.
-- A hold whose deadline is more than the settle time and a second ahead (the wall clock stepped back, say a time sync once Wi-Fi is back) starts again from that moment, so a step back neither ends it early nor stretches it by more than that second.
-- A check that throws is skipped and logged (`CLOCK check failed`, again only when the exception type changes), and the keeper goes on; a failure across a wake starts a hold. Before, the first exception ended the keeper thread, and the clocks were never kept again.
+- It makes no `scePower` call while `PowerWatch.Hold` is true: while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5, max 3600) of Unity's resume or refocus event or a detected RTC wake, timed on a `Stopwatch` once process time runs again.
+- `PowerWatch` watches the console's real-time clock (`sceRtcGetCurrentTick`) from a background thread and from `Update` for wall-clock jumps (or steps back), and increments `PowerWatch.Epoch` whenever any hold begins. The keeper watches the RTC too, stamps each check with `PowerWatch.Epoch` and the RTC before anything that can block, and tests `Hold`, staleness (stamp over 1 s old or stepped back) and `Epoch` again before and after each set (`Blocked`), catching a suspend mid-check before Unity's focus event arrives and in Vita3K. If the RTC is unavailable, it falls back to `Stopwatch` and focus/pause events.
+- A clock found off target is set only once it has stayed at that same off-target reading for `Settle` seconds of the keeper's own 2 s checks (which also waits out a restore if the RTC is unavailable). A reading change restarts the wait, and each set checks that the clock still reads what its wait counted.
+- A keeper set that doesn't take (when not cut by a hold or suspend) counts as a failure; the keeper stops keeping that clock only after 3 consecutive failures, so a single transient failure across a suspend neither stops keeping the clock nor lowers its target.
+- A check that throws is skipped and logged (`CLOCK check failed`, again only when the exception type changes), and the keeper goes on. Before, the first exception ended the keeper thread, and the clocks were never kept again.
 - Only the keeper is held. The first set, at start, runs on the main thread before the keeper starts.
-- The log's writer tries a failed write again every second for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. The stall dump's flush writes those kept lines too, and tries again within its 3 s. If it gives up, later lines are dropped instead of piling up in memory. Before, a line that failed three times in 0.6 s was lost.
+- The log's writer (`vita-port-kit`'s `compat/ProbeFiles.cs`) tries a failed write again every 250 ms for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. The stall dump's flush writes those kept lines too, and tries again within its 3 s. If it gives up, later lines are dropped instead of piling up in memory.
 
-What the log shows of a sleep: `HUNT_POWER pause on|off` and `focus on|off` (Unity's events), `thread back after <s> s` (PowerWatch's thread) and `main thread back after <s> s`, each with the time of day in UTC, and from the keeper `CLOCK keeper back after <s> s`, `held`, `hold over` with the clocks it finds (ARM/GPU/bus/crossbar in MHz), `check cut by a suspend`, and `reset` when it sets them.
-A log pulled after a hang says how far the resume got.
-`-hunt-power-log off` silences the HUNT_POWER lines; the hold stays.
-
-Only Vita3K has run it so far (2026-12-01), with the emulator's container frozen (`docker pause`) in level 1-1 to stand in for a sleep. A 12 s freeze logged `main thread back after 12.1 s`, `thread back after 11.4 s` and `CLOCK keeper back after 10.4 s` together, then `hold over` 6 s later. A 2.5 s freeze, too short for the watchers, logged `keeper back after 1.1 s`.
-Vita3K sends no focus events, and its `realtimeSinceStartup` runs on through a freeze, unlike the console's process time, so the main thread's line didn't start a hold there.
+What the log shows of a sleep: `HUNT_POWER pause on|off`, `focus on|off`, `thread back after <s> s` and `main thread back after <s> s` (with UTC wall time, `t=` and `frame`), and from the keeper `CLOCK keeper back after <s> s`, `CLOCK held`, `CLOCK hold over, checking`, `CLOCK check cut by a suspend`, `CLOCK off target: ...; setting in <s> s`, and `CLOCK reset` when it sets them.
+`-hunt-power-log off` silences the `HUNT_POWER` lines; the hold stays.
 On the console, a sleep and wake still needs to be tried by hand.
 
 ## Probe flags
@@ -141,7 +135,7 @@ Its measurement probe is off unless the player gets a `-hunt-*` flag; some flags
 A Windows player takes the flags on its command line.
 The PS Vita passes no command line, so there the player reads them from `ux0:data/hunt/args.txt`, which `vita.py args` writes.
 `-hunt-help` logs the list of Diag's own flags.
-The header comment of each source file in `tools/downgrade/compat` describes its flags in more detail.
+The header comment of each source file in `tools/downgrade/compat` (or in `vita-port-kit`'s `vitakit/assets/compat` for shared modules) describes its flags in more detail.
 
 How to use them on the console:
 
@@ -196,8 +190,8 @@ uv run tools/downgrade/vita.py args --
 | `-hunt-cpu-mhz <n>` | The ARM clock to keep. Default 444, the highest an application may set; it only raises the clock. 0 leaves the power mode's 333. `compat/Clock.cs`. |
 | `-hunt-gpu-mhz <n>` | The GPU clock to keep: 41, 55, 111, 166 or 222. Default 222; 0 leaves the power mode's 166. |
 | `-hunt-xbar-mhz <n>` | The GPU crossbar clock to keep, 111 or 166. Default 0, which leaves it as it is. |
-| `-hunt-clock-settle <s>` | After a wake from sleep (a refocus, a resume or a jump of the wall clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
-| `-hunt-power-log off` | No HUNT_POWER lines (focus, pause and wall-clock jumps); the keeper's hold stays. |
+| `-hunt-clock-settle <s>` | After a resume, refocus or RTC wake (and for an off-target clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
+| `-hunt-power-log off` | No HUNT_POWER lines (focus, pause and RTC wake); the keeper's hold stays. |
 | `-hunt-culture invariant\|system\|<name>` | The culture numbers and dates use. The PS Vita's default is invariant. `compat/Settings.cs`. |
 | `-hunt-log-sync` | Write the log on the thread that logs instead of the log's own thread. HUNT_LOG_SLOW marks writes of 150 ms or more. `compat/ProbeFiles.cs`. |
 | `-hunt-windowed` | Keep a Windows player in a 960x544 window whatever the game's display setting. `run_player.py` passes it. `compat/Window.cs`. |
@@ -228,7 +222,7 @@ On the PS Vita the player reads the frame back and saves a 960x544 PNG itself, w
 When the player crashes, the console writes a dump to `ux0:data`.
 `vita.py crashes` lists the dumps, newest last.
 `vita.py crashes --pull` fetches the newest into `artifacts/vita/` and prints the crashed thread's call chain.
-It reads the dump with [vita-parse-core](https://github.com/xyzz/vita-parse-core), which it downloads into `tools/external` on first use, and names the frames with the SDK's `psp2bin` and the build's `SymbolFiles`.
+It reads the dump with [vita-parse-core](https://github.com/xyzz/vita-parse-core), which it downloads into `%LOCALAPPDATA%\vita-port-kit` on first use, and names the frames with the SDK's `psp2bin` and the build's `SymbolFiles`.
 `--thread main` prints the main thread instead, and `--dump FILE` reads a dump already on the PC.
 Check that the dump it pulled is the new one: the list shows each dump's time.
 
