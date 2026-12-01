@@ -42,6 +42,7 @@ namespace HuntCompat
         static volatile bool paused, unfocused;
         static long holdUntil;  // Wall ticks; Interlocked
         static int epoch;  // counts the holds started (Resumed, pause on, focus off); Interlocked
+        static int resuming;  // Resumed calls under way: Hold is on until their deadline is stored; Interlocked
         static double settle = DefaultSettle;
         static volatile bool noRtc;
         // Wall's fallback: the process's time since the class loaded, from the real-time clock's reading at Install.
@@ -107,7 +108,7 @@ namespace HuntCompat
             get
             {
                 long now = Wall();  // first, so the flags and deadline read after it are the latest
-                if (paused || unfocused) return true;
+                if (paused || unfocused || Thread.VolatileRead(ref resuming) > 0) return true;
                 long until = Interlocked.Read(ref holdUntil), span = TimeSpan.FromSeconds(settle).Ticks;
                 if (until - now > span + TimeSpan.TicksPerSecond)
                 {
@@ -126,17 +127,26 @@ namespace HuntCompat
         // replaces a later deadline (and a deadline is still always now + Settle, for Hold's step-back test).
         // The epoch goes up before the deadline is stored and again after, so a check that started on either side
         // of the store sees it move, however short the hold.
+        // While one is under way (the thread descheduled before it stores), Hold is on.
         internal static void Resumed()
         {
-            Interlocked.Increment(ref epoch);
-            long span = TimeSpan.FromSeconds(settle).Ticks, seen, until;
-            do
+            Interlocked.Increment(ref resuming);
+            try
             {
-                seen = Interlocked.Read(ref holdUntil);
-                until = Wall() + span;
+                Interlocked.Increment(ref epoch);
+                long span = TimeSpan.FromSeconds(settle).Ticks, seen, until;
+                do
+                {
+                    seen = Interlocked.Read(ref holdUntil);
+                    until = Wall() + span;
+                }
+                while (Interlocked.CompareExchange(ref holdUntil, until, seen) != seen);
+                Interlocked.Increment(ref epoch);
             }
-            while (Interlocked.CompareExchange(ref holdUntil, until, seen) != seen);
-            Interlocked.Increment(ref epoch);
+            finally
+            {
+                Interlocked.Decrement(ref resuming);
+            }
         }
 
         // The time of day for the lines, UTC (the console's time zone is out of reach, as in Saves.cs).

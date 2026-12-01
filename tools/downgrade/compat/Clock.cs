@@ -168,9 +168,12 @@ namespace HuntCompat
                         held = true;
                         continue;
                     }
+                    string over = null;
                     lock (gate)
                     {
-                        if (held && !Stale()) Debug.Log("CLOCK hold over at " + PowerWatch.Now() + ", checking the clocks: " + (Describe() ?? "?"));
+                        // Logged after the sets: a log write that blocks (-hunt-log-sync on a slow card) would make
+                        // the check stale before them.
+                        if (held) over = "CLOCK hold over at " + PowerWatch.Now() + ", the clocks were " + (Describe() ?? "?");
                         held = false;
                         // A clock that fails stops being kept, unless a suspend cut the check or a hold began (a set
                         // or its readback that failed across a wake says nothing about the clock).
@@ -178,6 +181,7 @@ namespace HuntCompat
                         for (int which = Gpu; which <= Xbar; which++)
                             if (keepFixed[which] && !Blocked()) keepFixed[which] = ApplyFixed(which, null) || Blocked();
                     }
+                    if (over != null) Debug.Log(over);
                     if (Stale())
                     {
                         PowerWatch.Resumed();
