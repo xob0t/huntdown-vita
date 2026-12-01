@@ -33,7 +33,7 @@ On the console the app keeps its files in these folders:
 ## vita.py
 
 `tools/downgrade/vita.py` drives the installed app at the console's address.
-It reads `HUNT_VITA_HOST`, then `CROW_VITA_HOST`, then `DRIFTER_VITA_HOST`, so a console set up for Crow Country's or The Drifter's port works as it is.
+It reads `HUNT_VITA_HOST`, then `VITA_HOST`, then other ports' `*_VITA_HOST` variables, so a console set up for another port works as it is.
 `uv run tools/setup.py --vita-host <address>` sets `HUNT_VITA_HOST`.
 
 What each command needs on the console:
@@ -141,7 +141,7 @@ Its measurement probe is off unless the player gets a `-hunt-*` flag; some flags
 A Windows player takes the flags on its command line.
 The PS Vita passes no command line, so there the player reads them from `ux0:data/hunt/args.txt`, which `vita.py args` writes.
 `-hunt-help` logs the list of Diag's own flags.
-The header comment of each source file in `tools/downgrade/compat` describes its flags in more detail.
+The header comment of each source file in `tools/downgrade/compat` (or in `vita-port-kit`'s `vitakit/assets/compat` for shared modules) describes its flags in more detail.
 
 How to use them on the console:
 
@@ -228,7 +228,7 @@ On the PS Vita the player reads the frame back and saves a 960x544 PNG itself, w
 When the player crashes, the console writes a dump to `ux0:data`.
 `vita.py crashes` lists the dumps, newest last.
 `vita.py crashes --pull` fetches the newest into `artifacts/vita/` and prints the crashed thread's call chain.
-It reads the dump with [vita-parse-core](https://github.com/xyzz/vita-parse-core), which it downloads into `tools/external` on first use, and names the frames with the SDK's `psp2bin` and the build's `SymbolFiles`.
+It reads the dump with [vita-parse-core](https://github.com/xyzz/vita-parse-core), which it downloads into `%LOCALAPPDATA%\vita-port-kit` on first use, and names the frames with the SDK's `psp2bin` and the build's `SymbolFiles`.
 `--thread main` prints the main thread instead, and `--dump FILE` reads a dump already on the PC.
 Check that the dump it pulled is the new one: the list shows each dump's time.
 
