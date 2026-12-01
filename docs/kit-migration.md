@@ -34,6 +34,7 @@ desktop = "huntdown-runs"
 [vita]
 title_id = "HUNT00001"
 saves_folder = "Huntdown"
+host_fallbacks = ["CROW_VITA_HOST", "DRIFTER_VITA_HOST"]
 
 [setup]
 # vita = "builder" (the default)
@@ -63,7 +64,14 @@ gog_id = "2094700167"
 
 ### pyproject.toml
 
-The pin and the dropped dependencies (Depending on the kit, above).
+Pinned to the published kit commit in `[tool.uv.sources]`:
+
+```toml
+[tool.uv.sources]
+vitakit = { git = "https://github.com/xob0t/vita-port-kit", rev = "50dc0dca26a2559b47fbb786d4bf83ce2d143b30" }
+```
+
+To test against a local checkout of the kit without changing the pin, pass `--with-editable <kit checkout>` to `uv run`.
 
 ### Shims and modules
 
@@ -176,8 +184,11 @@ class Huntdown(Pipeline):
 
 ## Notes from the migration
 
-Three details where the repository's code differed from the guide above:
+Changes made during the migration and after pinning the published kit (`50dc0dca`):
 
-- **PR #15 (sleep and resume, `fdf3506`)**: landed on Huntdown after the guide was written, adding `compat/PowerWatch.cs` and updating `compat/Clock.cs`, `compat/Diag.cs`, and `compat/ProbeFiles.cs`. Huntdown keeps its own `compat/PowerWatch.cs`, `compat/Clock.cs`, and `compat/ProbeFiles.cs` (no `VITAKIT_CLOCK_NO_HOLD` define) and calls `Guard("PowerWatch", PowerWatch.Install)` in `compat/Diag.cs` so none of PR #15's race and retry fixes are lost.
-- **`[doctor] python_modules`**: `vitakit.downgrade.doctor`'s default list includes PyAV (`av`), which neither Huntdown nor `vitakit` depends on. `port.toml` sets `[doctor] python_modules` without `av` so `tools/setup.py doctor` passes cleanly.
+- **Kit pin**: `pyproject.toml` pins `vitakit` to `https://github.com/xob0t/vita-port-kit` at rev `50dc0dca26a2559b47fbb786d4bf83ce2d143b30` (replacing the temporary local editable path source used before publication).
+- **PR #15 (sleep and resume, `fdf3506`) and PR #16 (setup hardening, `8d82e7d`)**: both are now carried by the published kit. Huntdown drops its port-side `compat/Clock.cs` and `compat/PowerWatch.cs` and compiles `kit:compat/PowerWatch.cs` and `kit:compat/Clock.cs` (without `VITAKIT_CLOCK_NO_HOLD`), installs PowerWatch via `Guard("PowerWatch", PowerWatch.Install)` before `Clock.Install` in `compat/Diag.cs`, and replaces its full `compat/ProbeFiles.cs` with `kit:compat/ProbeFiles.cs` plus a `compat/ProbeFiles.cs` remainder holding only `PortTitle` (`"Huntdown"`). Note that the kit's `PowerWatch` + `Clock` uses Unity's pause/focus events (`Stopwatch` settle hold) paired with a per-clock consecutive off-target settle wait (`MaxFailures = 3`, plus `[NoInlining] Start()` to keep Windows players from probing `HuntClock`) rather than PR #15's `sceRtcGetCurrentTick` wall-clock jump watchers, and `kit:compat/ProbeFiles.cs` retries failed writes every 250 ms (up to 60 s) and adds `-hunt-alive` and `Direct()`.
+- **`[doctor] python_modules`**: dropped from `port.toml` because the published kit's default list no longer requires PyAV (`av`).
+- **Release ZIP version**: added `VERSION` (`$Format:%(describe:tags=true,match=v[0-9]*)$`), `VERSION export-subst` in `.gitattributes`, and `fetch-depth: 0` in `.github/workflows/release.yml` so `git archive` release ZIPs carry the release tag and report `APP_VER` (e.g. `01.23` from `v1.2.3`) instead of falling back to `01.00`.
+- **Shared console lock and `[vita] host_fallbacks`**: `vitakit.downgrade.lock` moved the shared `vita-device` lock from `%USERPROFILE%\.t3\vita-device.lock` to `%LOCALAPPDATA%\vita-port-kit\vita-device.lock` (`VITA_DEVICE_LOCK` overrides it). Per-port `*_VITA_HOST` fallbacks moved to `port.toml`: `[vita] host_fallbacks = ["CROW_VITA_HOST", "DRIFTER_VITA_HOST"]` preserves Huntdown's fallback order after `HUNT_VITA_HOST` and `VITA_HOST`.
 - **`tools/downgrade/drive.py` and `tools/builder/` shims**: Huntdown never had `tools/downgrade/drive.py`, so no shim was added for it. `tools/builder/make.py`, `tools/builder/build.py`, and `tools/builder/il2cpp.py` are kept as thin shims because Huntdown's docs (`docs/build.md`, `docs/builder.md`, `docs/vita.md`) invoke them by path.

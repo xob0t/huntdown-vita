@@ -232,7 +232,7 @@ Two builds of the same tree aim to give the same files.
 `vitakit.downgrade.pipeline.reproducible_assembly` sets the time stamp, module ID and GUID of the assemblies the pipeline compiles, since the .NET Framework's `csc` has no `/deterministic`.
 `vitakit.downgrade.pipeline.reproducible_player_data` sorts the lists the editor writes in another order on each build in `globalgamemanagers`, and derives its build GUID from the content; the `[RuntimeInitializeOnLoadMethod]` methods then run in a fixed order, HuntCompat's first.
 `vitakit.downgrade.rules.project.product_guid` fixes the project's `productGUID`, and `package` gives every file in the VPK the same date and attributes.
-The app version in `param.sfo` (`APP_VER`) comes from the latest `vMAJOR.MINOR.PATCH` release tag reachable from `HEAD` (`vitakit.version`, e.g. `v1.2.3` -> `01.23`, or `01.00` without tags).
+The app version in `param.sfo` (`APP_VER`) comes from the latest `vMAJOR.MINOR.PATCH` release tag reachable from `HEAD` (`vitakit.version`, e.g. `v1.2.3` -> `01.23`, or `01.00` without tags); release ZIPs built with `git archive` carry the tag in `VERSION` (expanded via `.gitattributes` `export-subst`).
 This repository has no tool that compares two builds.
 
 ## 3. Install the PS Vita app

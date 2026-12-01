@@ -28,6 +28,7 @@ desktop = "huntdown-runs"
 [vita]
 title_id = "HUNT00001"
 saves_folder = "Huntdown"
+host_fallbacks = ["CROW_VITA_HOST", "DRIFTER_VITA_HOST"]
 
 [setup]
 # vita = "builder" (the default)
@@ -37,8 +38,6 @@ saves_folder = "Huntdown"
 
 [doctor]
 gog_id = "2094700167"
-# The kit's list without PyAV, which nothing here imports any more.
-python_modules = { numpy = "numpy", PIL = "Pillow", UnityPy = "UnityPy", yaml = "PyYAML", Crypto = "pycryptodome", truststore = "truststore" }
 
 [doctor.game_code]
 "7b7ac53688cd800ac17af81f43b8ee6b4ad5fd6290dbfd421ac64e3640350251" = "Steam build 20193748"

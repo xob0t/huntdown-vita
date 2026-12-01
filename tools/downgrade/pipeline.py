@@ -50,12 +50,12 @@ common.add_switches({'HUNT_PROF': common.Switch('code', '0 1', '0', '0')}, befor
 
 class Huntdown(Pipeline):
     # HuntCompat's sources in compile order: 'kit:' marks the kit's file, beside Huntdown's remainder of it where the
-    # same path follows; the others are Huntdown's own (Clock.cs, PowerWatch.cs and ProbeFiles.cs among them: PR #15's
-    # sleep-and-resume hold and log writer, which landed after the kit's copies were extracted).
+    # same path follows; the others are Huntdown's own.
     compat_parts = [
         'kit:Compat2018.cs',
         'kit:compat/ApiShims.cs',
         'kit:compat/Video.cs',
+        'kit:compat/ProbeFiles.cs',
         'compat/ProbeFiles.cs',
         'kit:compat/Helpers.cs',
         'kit:compat/Diag.cs',
@@ -65,8 +65,8 @@ class Huntdown(Pipeline):
         'compat/Saves.cs',
         'kit:compat/RewiredPlatform.cs',
         'kit:compat/RewriterRuntime.cs',
-        'compat/PowerWatch.cs',
-        'compat/Clock.cs',
+        'kit:compat/PowerWatch.cs',
+        'kit:compat/Clock.cs',
         'kit:compat/Settings.cs',
         'kit:compat/Offline.cs',
         'compat/FrameRate.cs',
