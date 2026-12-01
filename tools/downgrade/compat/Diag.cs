@@ -78,6 +78,7 @@ namespace HuntCompat
         static void Install()
         {
             args = ProbeFiles.Args;
+            Guard("PowerWatch", PowerWatch.Install);  // sleep and resume: when the clock keeper holds off (PowerWatch.cs)
             Guard("Clock", Clock.Install);
             Guard("Preload", Preload.Start);  // the menus' sheets read ahead (Preload.cs; PS Vita default)
             Guard("Gc", Gc.Install);  // the garbage collector held for safe points (Gc.cs; PS Vita default)

@@ -19,9 +19,13 @@ using Debug = UnityEngine.Debug;
 // write to the memory card now and then takes seconds (two lines in a row took 2 s each, a 4 s frame
 // in Station Square), and the main thread, which logs, waited for it. A write that takes 150 ms or
 // more adds a HUNT_LOG_SLOW line. -hunt-log-sync writes on the logging thread, as before.
-// The writer runs at the main thread's priority, on any CPU, catches and logs its own
-// failures (HUNT_LOG_ERROR, and it opens the file again), and notes lines that waited a second or
+// The writer runs at the main thread's priority, on any CPU, and notes lines that waited a second or
 // more (HUNT_LOG_LATE); Flush writes what is queued from the calling thread, for the stall dump's crash.
+// A write that fails (the card not back yet after a resume, say) is tried again every second, with the
+// file opened again, for up to RetrySeconds, the lines kept; the first that goes through is preceded by a
+// HUNT_LOG_ERROR line with the error and the wait. After that the log stops, and later lines are dropped
+// rather than queued. (Before, a line that failed three times in 0.6 s was lost: the HUNT_POWER lines of a
+// wake are logged just when the card may be coming back.)
 // The flag helpers every module uses are in Helpers.cs.
 // Part of HuntCompat; see Compat2018.cs.
 namespace HuntCompat
@@ -44,6 +48,11 @@ namespace HuntCompat
         static bool sync;
         static int mainPriority;
         const double SlowMs = 150.0, LateMs = 1000.0;
+        const int RetrySeconds = 60;
+        static bool closed;  // the log is full, or gave up (fileGate)
+        static string failure;  // the first error of the writes failing now, null while they work (fileGate)
+        static long failedAt;  // when that first failure was (Stopwatch ticks; fileGate)
+        enum Wrote { All, Failed, Closed }
         [System.Runtime.InteropServices.DllImport("HuntClock")] static extern int HuntThreadSelf();
         [System.Runtime.InteropServices.DllImport("HuntClock")] static extern int HuntThreadQuery(int uid, int[] info, byte[] name);
         [System.Runtime.InteropServices.DllImport("HuntClock")] static extern int HuntThreadSet(int uid, int priority, int affinity);
@@ -168,66 +177,83 @@ namespace HuntCompat
                     lines.AddRange(pending);
                     pending.Clear();
                 }
-                if (!WriteAll(lines, Timeout.Infinite)) return;
-                lines.Clear();
+                Wrote result = WriteAll(lines, Timeout.Infinite);
+                if (result == Wrote.Closed)
+                {
+                    // Full, or the card stayed unwritable: nothing more is queued (Write drops the lines).
+                    lock (gate)
+                    {
+                        log = null;
+                        pending.Clear();
+                    }
+                    return;
+                }
+                if (result == Wrote.Failed) Thread.Sleep(1000);  // outside the locks; the lines not written are kept
             }
         }
 
-        // Queued lines, written under fileGate: first a HUNT_LOG_LATE line when the oldest waited LateMs
-        // or more. False once the log is closed, or when fileGate wasn't had within ms.
-        static bool WriteAll(List<KeyValuePair<long, string>> lines, int ms)
+        // Queued lines, written under fileGate (the file opened again first after a failure): a HUNT_LOG_ERROR
+        // line after failed writes, and a HUNT_LOG_LATE line when the oldest waited LateMs or more. The lines
+        // written are taken off the list. Failed when a write failed (or fileGate wasn't had within ms), Closed
+        // once the log is full or has failed for RetrySeconds.
+        static Wrote WriteAll(List<KeyValuePair<long, string>> lines, int ms)
         {
-            if (lines.Count == 0) return true;
-            if (!Monitor.TryEnter(fileGate, ms)) return false;
+            if (lines.Count == 0) return Wrote.All;
+            if (!Monitor.TryEnter(fileGate, ms)) return Wrote.Failed;
+            int done = 0;
             try
             {
-                if (output == null) return false;
+                if (closed) return Wrote.Closed;
+                if (output == null) output = new StreamWriter(path, true, new UTF8Encoding(false));
+                if (failure != null)
+                {
+                    double seconds = (Stopwatch.GetTimestamp() - failedAt) / (double)Stopwatch.Frequency;
+                    output.WriteLine("HUNT_LOG_ERROR " + failure + "; the lines written again after " + seconds.ToString("F1") + " s");
+                    output.Flush();
+                    failure = null;
+                }
                 double waited = (Stopwatch.GetTimestamp() - lines[0].Key) * 1000.0 / Stopwatch.Frequency;
-                if (waited >= LateMs && !Safe("HUNT_LOG_LATE " + lines.Count + " lines waited up to " + waited.ToString("F0") + " ms")) return false;
-                foreach (KeyValuePair<long, string> line in lines)
-                    if (!Safe(line.Value)) return false;
-                return true;
+                if (waited >= LateMs && !Put(output, "HUNT_LOG_LATE " + lines.Count + " lines waited up to " + waited.ToString("F0") + " ms"))
+                    return Close();
+                for (; done < lines.Count; done++)
+                    if (!Put(output, lines[done].Value))
+                    {
+                        done++;
+                        return Close();
+                    }
+                return Wrote.All;
+            }
+            catch (Exception e)
+            {
+                try
+                {
+                    if (output != null) output.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+                output = null;
+                if (failure == null)
+                {
+                    failure = e.GetType().Name + ": " + e.Message;
+                    failedAt = Stopwatch.GetTimestamp();
+                }
+                else if ((Stopwatch.GetTimestamp() - failedAt) / (double)Stopwatch.Frequency >= RetrySeconds) return Close();
+                return Wrote.Failed;
             }
             finally
             {
+                lines.RemoveRange(0, done);
                 Monitor.Exit(fileGate);
             }
         }
 
-        // Put that never throws: after a failure the file is opened again for appending, with a
-        // HUNT_LOG_ERROR line, and the line tried again (three times). False once the log is closed.
-        static bool Safe(string line)
+        // The log stops for good (under fileGate).
+        static Wrote Close()
         {
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                try
-                {
-                    if (Put(output, line)) return true;
-                    output = null;
-                    return false;
-                }
-                catch (Exception e)
-                {
-                    try
-                    {
-                        output.Dispose();
-                    }
-                    catch (Exception)
-                    {
-                    }
-                    try
-                    {
-                        output = new StreamWriter(path, true, new UTF8Encoding(false));
-                        output.WriteLine("HUNT_LOG_ERROR " + e.GetType().Name + ": " + e.Message);
-                        output.Flush();
-                    }
-                    catch (Exception)
-                    {
-                        Thread.Sleep(200);
-                    }
-                }
-            }
-            return output != null;  // the line is lost; the log goes on
+            closed = true;
+            output = null;
+            return Wrote.Closed;
         }
 
         // Writes what is queued from the calling thread, waiting at most ms for a write in progress

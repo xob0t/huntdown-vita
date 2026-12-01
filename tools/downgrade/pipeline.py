@@ -341,6 +341,7 @@ COMPAT_SOURCES = [
             'Saves',
             'RewiredPlatform',
             'RewriterRuntime',
+            'PowerWatch',
             'Clock',
             'Settings',
             'Offline',
