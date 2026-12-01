@@ -178,8 +178,8 @@ class Huntdown(Pipeline):
 
 ### What behaves differently
 
-- The builder: T2D's and Rubinite's fixes (docs/builder.md): Resources' references in resources.assets, 16-byte vertex streams, no generic script fields but List and ExposedReference, native struct trees, methods.xml for UnityEvents, sampler defaults, RGBA4444 and mipmaps, forceToMono and the 32 kHz override, the audio and texture caches, the code module's stamp over the tools and its sanity check, the IL2CPP path check before the data.
-- The C#: broforce's log writer retry, Video's cleared target, the Prof line's header, the clock keeper from its own method, broforce's generic interface forwarding, "DOWNGRADE_BUNDLES none" instead of a failure.
+- The builder: fixes made in other ports' copies (docs/builder.md): Resources' references in resources.assets, 16-byte vertex streams, no generic script fields but List and ExposedReference, native struct trees, methods.xml for UnityEvents, sampler defaults, RGBA4444 and mipmaps, forceToMono and the 32 kHz override, the audio and texture caches, the code module's stamp over the tools and its sanity check, the IL2CPP path check before the data.
+- The C#: the kit's log writer retry, Video's cleared target, the Prof line's header, the clock keeper from its own method, the kit's generic interface forwarding, "DOWNGRADE_BUNDLES none" instead of a failure.
 
 ## Notes from the migration
 
