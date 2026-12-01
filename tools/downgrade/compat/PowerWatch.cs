@@ -41,6 +41,7 @@ namespace HuntCompat
         static bool started, quiet;
         static volatile bool paused, unfocused;
         static long holdUntil;  // Wall ticks; Interlocked
+        static int epoch;  // counts the holds started (Resumed, pause on, focus off); Interlocked
         static double settle = DefaultSettle;
         static volatile bool noRtc;
         // Wall's fallback: the process's time since the class loaded, from the real-time clock's reading at Install.
@@ -93,9 +94,14 @@ namespace HuntCompat
         // The wait after a resume, in seconds (-hunt-clock-settle).
         internal static double Settle { get { return settle; } }
 
+        // Goes up each time a hold starts. The keeper notes it as a check starts and makes no set once it has
+        // moved (Clock.Blocked), however short the hold was and whenever in the check it began.
+        internal static int Epoch { get { return Thread.VolatileRead(ref epoch); } }
+
         // True while the app is paused or unfocused, or within Settle seconds of coming back. A deadline more than
-        // Settle ahead means the wall clock stepped back since (a time sync once Wi-Fi is back): the hold starts
-        // again from now, so a step back neither ends it early nor stretches it past Settle.
+        // Settle (and a second, for a deadline stored after the clock was read here) ahead means the wall clock
+        // stepped back since (a time sync once Wi-Fi is back): the hold starts again from now, so a step back
+        // neither ends it early nor stretches it past Settle by more than that second.
         internal static bool Hold
         {
             get
@@ -103,7 +109,7 @@ namespace HuntCompat
                 long now = Wall();  // first, so the flags and deadline read after it are the latest
                 if (paused || unfocused) return true;
                 long until = Interlocked.Read(ref holdUntil), span = TimeSpan.FromSeconds(settle).Ticks;
-                if (until - now > span)
+                if (until - now > span + TimeSpan.TicksPerSecond)
                 {
                     Interlocked.CompareExchange(ref holdUntil, now + span, until);
                     return true;
@@ -124,6 +130,7 @@ namespace HuntCompat
                 until = Wall() + span;
             }
             while (Interlocked.CompareExchange(ref holdUntil, until, seen) != seen);
+            Interlocked.Increment(ref epoch);
         }
 
         // The time of day for the lines, UTC (the console's time zone is out of reach, as in Saves.cs).
@@ -195,6 +202,7 @@ namespace HuntCompat
         {
             if (!pause) Resumed();
             paused = pause;
+            if (pause) Interlocked.Increment(ref epoch);
             Line("HUNT_POWER pause " + (pause ? "on" : "off") + " at " + Now() + " (t=" +
                  Time.realtimeSinceStartup.ToString("F1", CultureInfo.InvariantCulture) + ")");
         }
@@ -203,6 +211,7 @@ namespace HuntCompat
         {
             if (focus) Resumed();
             unfocused = !focus;
+            if (!focus) Interlocked.Increment(ref epoch);
             Line("HUNT_POWER focus " + (focus ? "on" : "off") + " at " + Now() + " (t=" +
                  Time.realtimeSinceStartup.ToString("F1", CultureInfo.InvariantCulture) + ")");
         }

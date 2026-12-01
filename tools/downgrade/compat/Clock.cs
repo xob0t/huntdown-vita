@@ -117,6 +117,8 @@ namespace HuntCompat
         // When the keeper's current check started (PowerWatch.Wall ticks). Per thread: 0 on the main thread, whose sets are
         // never stale.
         [ThreadStatic] static long checkStarted;
+        // PowerWatch.Epoch as the keeper's check started, before its Hold test.
+        [ThreadStatic] static int checkEpoch;
 
         // The keeper's current check started over a second ago by the wall clock, or the clock now reads before it
         // (stepped back, a time sync at a wake): the app was suspended part way through it.
@@ -127,13 +129,13 @@ namespace HuntCompat
             return age < 0 || age > TimeSpan.TicksPerSecond;
         }
 
-        // Asked just before each set, and after it before its result is believed: the keeper's check is stale, or a
-        // hold began since it passed the Hold test (Unity's pause or focus event on the main thread, a watcher's
-        // wake). Hold first, then Stale, whose clock reading is then the latest. An event or a suspend between this
-        // and the system call itself can't be ruled out from C#. The main thread's sets are never held.
+        // Asked just before each set, and after it before its result is believed: the keeper's check is stale, a
+        // hold is on, or one began since the check started (PowerWatch.Epoch moved: Unity's pause or focus event on
+        // the main thread, a watcher's wake), even one already over. The epoch is read last. An event or a suspend
+        // between this and the system call itself can't be ruled out from C#. The main thread's sets are never held.
         static bool Blocked()
         {
-            return checkStarted != 0 && (PowerWatch.Hold || Stale());
+            return checkStarted != 0 && (Stale() || PowerWatch.Hold || PowerWatch.Epoch != checkEpoch);
         }
 
         static void Keep()
@@ -148,6 +150,7 @@ namespace HuntCompat
                 double gap = PowerWatch.Seconds(last, now) - 2.0;
                 last = now;
                 checkStarted = now;
+                checkEpoch = PowerWatch.Epoch;
                 try
                 {
                     if (Math.Abs(gap) >= KeeperGap)  // late, or the wall clock stepped back
