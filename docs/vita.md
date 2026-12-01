@@ -112,7 +112,11 @@ In Mother Russia Bleeds' port, which has the same keeper, a power-button sleep a
 There the keeper's first call after a wake landed 0-2 s in, while the system was still restoring its own power state, and once a sleep froze the keeper part way through a check, so it set the clocks 10 ms before the game had its focus back.
 That port's fix (its PR #32) is carried over here; this port hasn't hung on a wake that we know of.
 
-Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake, so the wake is found afterwards:
+Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApplicationFocus(true)` after the wake, so the wake is found afterwards.
+The wall clock for that is the console's real-time clock, `sceRtcGetCurrentTick`, read through an `__Internal` P/Invoke (libil2cpp already links it).
+This player has no `DateTime.UtcNow` (it reads 1601, see `compat/Saves.cs`), and its `Stopwatch` and `realtimeSinceStartup` are the process's time, which stands still while the console sleeps.
+Mother Russia Bleeds' port, on Unity 5.3, reads `DateTime.UtcNow` instead.
+
 
 - The keeper makes no scePower call while the app is paused or unfocused, or within `-hunt-clock-settle <s>` (default 5) of a refocus, a resume or a jump of the wall clock. `compat/PowerWatch.cs` watches for the jump from a thread of its own (its 1 s wait 4 s or more late) and on the main thread (a frame 4 s or more apart by the wall clock, beyond what `realtimeSinceStartup` moved).
 - The keeper's own test is tighter: its 2 s wait more than 1 s late counts as a wake.
@@ -122,9 +126,13 @@ Unity sends no `OnApplicationPause` and no focus off before a sleep, only `OnApp
 - Only the keeper is held. The first set, at start, runs on the main thread before the keeper starts.
 - The log's writer tries a failed write again every second for up to a minute, with the file opened again, and keeps the lines; a `HUNT_LOG_ERROR` line then gives the error and the wait. If it gives up, later lines are dropped instead of piling up in memory. Before, a line that failed three times in 0.6 s was lost.
 
-What the log shows of a sleep: `HUNT_POWER pause on|off` and `focus on|off` (Unity's events), `thread back after <s> s` (PowerWatch's thread) and `main thread back after <s> s`, each with the time of day, and from the keeper `CLOCK keeper back after <s> s`, `held`, `hold over` with the clocks it finds (ARM/GPU/bus/crossbar in MHz), `check cut by a suspend`, and `reset` when it sets them.
+What the log shows of a sleep: `HUNT_POWER pause on|off` and `focus on|off` (Unity's events), `thread back after <s> s` (PowerWatch's thread) and `main thread back after <s> s`, each with the time of day in UTC, and from the keeper `CLOCK keeper back after <s> s`, `held`, `hold over` with the clocks it finds (ARM/GPU/bus/crossbar in MHz), `check cut by a suspend`, and `reset` when it sets them.
 A log pulled after a hang says how far the resume got.
 `-hunt-power-log off` silences the HUNT_POWER lines; the hold stays.
+
+Only Vita3K has run it so far (2026-12-01), with the emulator's container frozen (`docker pause`) in level 1-1 to stand in for a sleep. A 12 s freeze logged `main thread back after 12.1 s`, `thread back after 11.4 s` and `CLOCK keeper back after 10.4 s` together, then `hold over` 6 s later. A 2.5 s freeze, too short for the watchers, logged `keeper back after 1.1 s`.
+Vita3K sends no focus events, and its `realtimeSinceStartup` runs on through a freeze, unlike the console's process time, so the main thread's line didn't start a hold there.
+On the console, a sleep and wake still needs to be tried by hand.
 
 ## Probe flags
 

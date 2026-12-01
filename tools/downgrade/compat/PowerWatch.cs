@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using UnityEngine;
 
@@ -7,7 +9,7 @@ using UnityEngine;
 // power button is pressed and resumes it on wake. Unity sends no OnApplicationPause and no focus off before a
 // sleep, only OnApplicationFocus(true) after the wake (seen in Mother Russia Bleeds' port, Unity 2018.2 too), so a
 // wake is found after the fact: by that focus event, or by a jump of the wall clock. This logs what the app sees
-// of it, so a log pulled after a hang says how far the resume got:
+// of it, so a log pulled after a hang says how far the resume got (times of day are UTC):
 //   HUNT_POWER pause on|off, focus on|off       Unity's OnApplicationPause / OnApplicationFocus, with the wall clock
 //   HUNT_POWER thread back after <s> s          a background thread (managed calls only: the wall clock and
 //                                               Thread.Sleep) saw the wall clock jump: the app's threads run again
@@ -18,6 +20,11 @@ using UnityEngine;
 // the main thread, the keeper itself) sees the wall clock jump. The system restores its own clocks on resume, and a
 // scePowerSet*ClockFrequency call in the middle of that is the suspect for a hang of the whole console after a
 // wake in Mother Russia Bleeds' port, which has the same keeper.
+// The wall clock is the console's real-time clock, sceRtcGetCurrentTick (Wall). The PS Vita's IL2CPP has no
+// DateTime.UtcNow (GetSystemTimeAsFileTime is unimplemented: Saves.cs), and its Stopwatch and Unity's
+// realtimeSinceStartup are the process's time, which stands still while the console sleeps. libil2cpp itself calls
+// sceRtcGetCurrentTick (os/PSP2/Time.cpp), so the module already links it, and an "__Internal" DllImport reaches it
+// as Gc.cs reaches the collector's functions. Mother Russia Bleeds' port, on Unity 5.3, reads DateTime.UtcNow.
 //   -hunt-clock-settle <s>   the wait after a resume before the keeper sets the clocks again (default 5)
 //   -hunt-power-log off      no HUNT_POWER lines (the watching and the hold stay)
 // Started from Diag.Install, before Clock (a RuntimeInitializeOnLoadMethod: the build lists those). Off the PS Vita:
@@ -33,10 +40,50 @@ namespace HuntCompat
 
         static bool started, quiet;
         static volatile bool paused, unfocused;
-        static long holdUntil;  // DateTime.UtcNow ticks; Interlocked
+        static long holdUntil;  // Wall ticks; Interlocked
         static double settle = DefaultSettle;
-        DateTime lastFrame;
+        static volatile bool noRtc;
+        long lastFrame;
         float lastRealtime;
+
+        // The console's real-time clock: microseconds since 1 January 0001, UTC.
+        [DllImport("__Internal")] static extern int sceRtcGetCurrentTick(out ulong tick);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static long Rtc()
+        {
+            ulong tick;
+            return sceRtcGetCurrentTick(out tick) < 0 ? -1 : (long)tick * 10;
+        }
+
+        // The wall clock in DateTime ticks (UTC), which runs on while the console sleeps: the real-time clock on the
+        // PS Vita, DateTime.UtcNow if that fails (logged once; the watching is then blind to a sleep there).
+        internal static long Wall()
+        {
+            if (!noRtc)
+            {
+                string failure;
+                try
+                {
+                    long ticks = Rtc();
+                    if (ticks >= 0) return ticks;
+                    failure = "an error";
+                }
+                catch (Exception e)
+                {
+                    failure = e.GetType().Name + ": " + e.Message;
+                }
+                noRtc = true;
+                Debug.Log("HUNT_POWER no real-time clock (" + failure + "), DateTime.UtcNow instead: a sleep goes unseen");
+            }
+            return DateTime.UtcNow.Ticks;
+        }
+
+        // The seconds between two Wall readings.
+        internal static double Seconds(long from, long to)
+        {
+            return (to - from) / (double)TimeSpan.TicksPerSecond;
+        }
 
         // The wait after a resume, in seconds (-hunt-clock-settle).
         internal static double Settle { get { return settle; } }
@@ -49,7 +96,7 @@ namespace HuntCompat
             get
             {
                 if (paused || unfocused) return true;
-                long until = Interlocked.Read(ref holdUntil), now = DateTime.UtcNow.Ticks, span = TimeSpan.FromSeconds(settle).Ticks;
+                long until = Interlocked.Read(ref holdUntil), now = Wall(), span = TimeSpan.FromSeconds(settle).Ticks;
                 if (until - now > span)
                 {
                     Interlocked.CompareExchange(ref holdUntil, now + span, until);
@@ -62,13 +109,13 @@ namespace HuntCompat
         // Starts (or restarts) the Settle seconds after a resume.
         internal static void Resumed()
         {
-            Interlocked.Exchange(ref holdUntil, DateTime.UtcNow.AddSeconds(settle).Ticks);
+            Interlocked.Exchange(ref holdUntil, Wall() + TimeSpan.FromSeconds(settle).Ticks);
         }
 
-        // The time of day for the lines, as the console's clock shows it.
+        // The time of day for the lines, UTC (the console's time zone is out of reach, as in Saves.cs).
         internal static string Now()
         {
-            return DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            return new DateTime(Wall(), DateTimeKind.Utc).ToString("HH:mm:ss", CultureInfo.InvariantCulture);
         }
 
         static void Line(string text)
@@ -94,12 +141,12 @@ namespace HuntCompat
 
         static void Watch()
         {
-            DateTime last = DateTime.UtcNow;
+            long last = Wall();
             while (true)
             {
                 Thread.Sleep(1000);
-                DateTime now = DateTime.UtcNow;
-                double gap = (now - last).TotalSeconds - 1.0;
+                long now = Wall();
+                double gap = Seconds(last, now) - 1.0;
                 last = now;
                 if (gap < GapSeconds) continue;
                 Resumed();
@@ -109,14 +156,14 @@ namespace HuntCompat
 
         void Start()
         {
-            lastFrame = DateTime.UtcNow;
+            lastFrame = Wall();
             lastRealtime = Time.realtimeSinceStartup;
         }
 
         void Update()
         {
-            DateTime now = DateTime.UtcNow;
-            double gap = (now - lastFrame).TotalSeconds;
+            long now = Wall();
+            double gap = Seconds(lastFrame, now);
             float realtime = Time.realtimeSinceStartup, step = realtime - lastRealtime;
             lastFrame = now;
             lastRealtime = realtime;

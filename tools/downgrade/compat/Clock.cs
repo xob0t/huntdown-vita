@@ -31,7 +31,8 @@ using UnityEngine;
 // more than KeeperGap (1 s) late counts. A suspend can also freeze the keeper part way through a check (in MRB's
 // port it set the clocks 10 ms before Unity's focus event, the system's resume clocks still in place), so each
 // check is stamped with the time its wait ended, before anything that can block (the Hold test, the lock), and
-// each set first checks that the stamp is under a second old by the wall clock (Stale). A suspend between that
+// each set first checks that the stamp is under a second old by the wall clock (Stale; PowerWatch.Wall, the
+// real-time clock, as this player has no DateTime.UtcNow). A suspend between that
 // test and the system call itself can't be ruled out from here. A check that throws is skipped and logged (again
 // only when the exception type changes), and the keeper goes on; before, the first exception ended the thread.
 // Lines: "keeper back after <s> s", "held" once per hold, "hold over" with the clocks it finds, "check cut by a
@@ -113,7 +114,7 @@ namespace HuntCompat
         // a hold of -hunt-clock-settle seconds.
         const double KeeperGap = 1.0;
 
-        // When the keeper's current check started (UtcNow ticks). Per thread: 0 on the main thread, whose sets are
+        // When the keeper's current check started (PowerWatch.Wall ticks). Per thread: 0 on the main thread, whose sets are
         // never stale.
         [ThreadStatic] static long checkStarted;
 
@@ -121,21 +122,21 @@ namespace HuntCompat
         // through it. Asked just before each set.
         static bool Stale()
         {
-            return checkStarted != 0 && DateTime.UtcNow.Ticks - checkStarted > TimeSpan.TicksPerSecond;
+            return checkStarted != 0 && PowerWatch.Wall() - checkStarted > TimeSpan.TicksPerSecond;
         }
 
         static void Keep()
         {
-            DateTime last = DateTime.UtcNow;
+            long last = PowerWatch.Wall();
             bool held = false;
             string failing = null;  // the exception type of the checks failing in a row, null while they work
             while (true)
             {
                 Thread.Sleep(2000);
-                DateTime now = DateTime.UtcNow;
-                double gap = (now - last).TotalSeconds - 2.0;
+                long now = PowerWatch.Wall();
+                double gap = PowerWatch.Seconds(last, now) - 2.0;
                 last = now;
-                checkStarted = now.Ticks;
+                checkStarted = now;
                 try
                 {
                     if (gap >= KeeperGap)
