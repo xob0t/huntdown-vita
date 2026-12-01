@@ -51,6 +51,7 @@ namespace HuntCompat
         const int RetrySeconds = 60;
         static bool closed;  // the log is full, or gave up (fileGate)
         static string failure;  // the first error of the writes failing now, null while they work (fileGate)
+        static bool failureNoted;  // its HUNT_LOG_ERROR line is written, the queued lines not yet (fileGate)
         static long failedAt;  // when that first failure was (Stopwatch ticks; fileGate)
         enum Wrote { All, Failed, Closed }
         [System.Runtime.InteropServices.DllImport("HuntClock")] static extern int HuntThreadSelf();
@@ -205,12 +206,12 @@ namespace HuntCompat
             {
                 if (closed) return Wrote.Closed;
                 if (output == null) output = new StreamWriter(path, true, new UTF8Encoding(false));
-                if (failure != null)
+                if (failure != null && !failureNoted)
                 {
                     double seconds = (Stopwatch.GetTimestamp() - failedAt) / (double)Stopwatch.Frequency;
                     output.WriteLine("HUNT_LOG_ERROR " + failure + "; the lines written again after " + seconds.ToString("F1") + " s");
                     output.Flush();
-                    failure = null;
+                    failureNoted = true;
                 }
                 double waited = (Stopwatch.GetTimestamp() - lines[0].Key) * 1000.0 / Stopwatch.Frequency;
                 if (waited >= LateMs && !Put(output, "HUNT_LOG_LATE " + lines.Count + " lines waited up to " + waited.ToString("F0") + " ms"))
@@ -221,6 +222,8 @@ namespace HuntCompat
                         done++;
                         return Close();
                     }
+                failure = null;  // only once the queued lines are written: RetrySeconds counts from the first failure
+                failureNoted = false;
                 return Wrote.All;
             }
             catch (Exception e)
@@ -256,8 +259,8 @@ namespace HuntCompat
             return Wrote.Closed;
         }
 
-        // Writes what is queued from the calling thread, waiting at most ms for a write in progress
-        // (Diag's stall dump, before it crashes the player).
+        // Writes what is queued from the calling thread, taking at most ms for a write in progress and for
+        // failed writes tried again (Diag's stall dump, before it crashes the player).
         public static void Flush(int ms)
         {
             if (sync || path == null) return;
@@ -267,7 +270,15 @@ namespace HuntCompat
                 lines.AddRange(pending);
                 pending.Clear();
             }
-            WriteAll(lines, ms);
+            // A failed write is tried again (WriteAll keeps the lines not written) while the time allows.
+            Stopwatch watch = Stopwatch.StartNew();
+            while (true)
+            {
+                int left = ms < 0 ? Timeout.Infinite : ms - (int)watch.ElapsedMilliseconds;
+                if (ms >= 0 && left <= 0) return;
+                if (WriteAll(lines, left) != Wrote.Failed) return;
+                Thread.Sleep(ms < 0 ? 200 : Math.Min(200, Math.Max(1, ms - (int)watch.ElapsedMilliseconds)));
+            }
         }
 
         // The writer at the main thread's priority (64, the highest a user thread has; it starts at 159,

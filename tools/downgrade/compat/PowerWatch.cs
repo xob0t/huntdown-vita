@@ -106,10 +106,18 @@ namespace HuntCompat
             }
         }
 
-        // Starts (or restarts) the Settle seconds after a resume.
+        // Starts (or restarts) the Settle seconds after a resume. Called from the HuntPower, main and keeper threads at
+        // once at a wake: the clock is read again whenever another call stored first, so an earlier reading never
+        // replaces a later deadline (and a deadline is still always now + Settle, for Hold's step-back test).
         internal static void Resumed()
         {
-            Interlocked.Exchange(ref holdUntil, Wall() + TimeSpan.FromSeconds(settle).Ticks);
+            long span = TimeSpan.FromSeconds(settle).Ticks, seen, until;
+            do
+            {
+                seen = Interlocked.Read(ref holdUntil);
+                until = Wall() + span;
+            }
+            while (Interlocked.CompareExchange(ref holdUntil, until, seen) != seen);
         }
 
         // The time of day for the lines, UTC (the console's time zone is out of reach, as in Saves.cs).
