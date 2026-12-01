@@ -131,11 +131,12 @@ namespace HuntCompat
 
         // Asked just before each set, and after it before its result is believed: the keeper's check is stale, a
         // hold is on, or one began since the check started (PowerWatch.Epoch moved: Unity's pause or focus event on
-        // the main thread, a watcher's wake), even one already over. The epoch is read last. An event or a suspend
-        // between this and the system call itself can't be ruled out from C#. The main thread's sets are never held.
+        // the main thread, a watcher's wake), even one already over. Stale's clock reading comes after Hold's, so a
+        // suspend part way through is seen, and the epoch is read last. An event or a suspend between this and the
+        // system call itself can't be ruled out from C#. The main thread's sets are never held.
         static bool Blocked()
         {
-            return checkStarted != 0 && (Stale() || PowerWatch.Hold || PowerWatch.Epoch != checkEpoch);
+            return checkStarted != 0 && (PowerWatch.Hold || Stale() || PowerWatch.Epoch != checkEpoch);
         }
 
         static void Keep()

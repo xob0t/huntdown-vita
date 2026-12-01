@@ -111,7 +111,10 @@ namespace HuntCompat
                 long until = Interlocked.Read(ref holdUntil), span = TimeSpan.FromSeconds(settle).Ticks;
                 if (until - now > span + TimeSpan.TicksPerSecond)
                 {
-                    Interlocked.CompareExchange(ref holdUntil, now + span, until);
+                    // Read the clock again before taking it for a step back: the first reading may be old (this
+                    // thread descheduled), and the deadline stored since. The hold is on either way.
+                    now = Wall();
+                    if (until - now > span + TimeSpan.TicksPerSecond) Interlocked.CompareExchange(ref holdUntil, now + span, until);
                     return true;
                 }
                 return now < until;
@@ -121,8 +124,11 @@ namespace HuntCompat
         // Starts (or restarts) the Settle seconds after a resume. Called from the HuntPower, main and keeper threads at
         // once at a wake: the clock is read again whenever another call stored first, so an earlier reading never
         // replaces a later deadline (and a deadline is still always now + Settle, for Hold's step-back test).
+        // The epoch goes up before the deadline is stored and again after, so a check that started on either side
+        // of the store sees it move, however short the hold.
         internal static void Resumed()
         {
+            Interlocked.Increment(ref epoch);
             long span = TimeSpan.FromSeconds(settle).Ticks, seen, until;
             do
             {
