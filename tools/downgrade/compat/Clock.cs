@@ -127,11 +127,13 @@ namespace HuntCompat
             return age < 0 || age > TimeSpan.TicksPerSecond;
         }
 
-        // Asked just before each set: the keeper's check is stale, or a hold began since it passed the Hold test
-        // (Unity's pause or focus event on the main thread, a watcher's wake). The main thread's sets are never held.
+        // Asked just before each set, and after it before its result is believed: the keeper's check is stale, or a
+        // hold began since it passed the Hold test (Unity's pause or focus event on the main thread, a watcher's
+        // wake). Hold first, then Stale, whose clock reading is then the latest. An event or a suspend between this
+        // and the system call itself can't be ruled out from C#. The main thread's sets are never held.
         static bool Blocked()
         {
-            return checkStarted != 0 && (Stale() || PowerWatch.Hold);
+            return checkStarted != 0 && (PowerWatch.Hold || Stale());
         }
 
         static void Keep()
@@ -166,11 +168,11 @@ namespace HuntCompat
                     {
                         if (held && !Stale()) Debug.Log("CLOCK hold over at " + PowerWatch.Now() + ", checking the clocks: " + (Describe() ?? "?"));
                         held = false;
-                        // A clock that fails stops being kept, unless a suspend cut the check (a set or its readback
-                        // that failed across a wake says nothing about the clock).
-                        if (keepArm && !Blocked()) keepArm = Apply(null) || Stale();
+                        // A clock that fails stops being kept, unless a suspend cut the check or a hold began (a set
+                        // or its readback that failed across a wake says nothing about the clock).
+                        if (keepArm && !Blocked()) keepArm = Apply(null) || Blocked();
                         for (int which = Gpu; which <= Xbar; which++)
-                            if (keepFixed[which] && !Blocked()) keepFixed[which] = ApplyFixed(which, null) || Stale();
+                            if (keepFixed[which] && !Blocked()) keepFixed[which] = ApplyFixed(which, null) || Blocked();
                     }
                     if (Stale())
                     {
@@ -225,6 +227,7 @@ namespace HuntCompat
                 int after = GetFixed(which);
                 Debug.Log("CLOCK " + (why ?? "reset") + ": " + Names[which] + " " + before + " -> " + after + " MHz (target " + goal
                     + (result != 0 ? ", error 0x" + result.ToString("X8") : "") + ")");
+                if (Blocked()) return true;  // a suspend or a hold during the set: its result says nothing; kept, tried later
                 return result == 0 && after == goal;
             }
             catch (Exception e)
@@ -326,6 +329,9 @@ namespace HuntCompat
                 int after = HuntClockGetArm();
                 Debug.Log("CLOCK " + (why ?? "reset") + ": ARM " + before + " -> " + after + " MHz (target " + target
                     + (result != 0 ? ", error 0x" + result.ToString("X8") : "") + ")");
+                // A suspend or a hold during the set: its result says nothing (a readback during the system's restore
+                // would lower the target below). Kept as it is, tried again later.
+                if (Blocked()) return true;
                 // A clock set exactly stops being kept when the system (or another plugin) holds another.
                 if (armExact) return result == 0 && after == target;
                 // A target the system refuses would log every 2 s: keep what it allows, or stop.

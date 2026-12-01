@@ -100,8 +100,9 @@ namespace HuntCompat
         {
             get
             {
+                long now = Wall();  // first, so the flags and deadline read after it are the latest
                 if (paused || unfocused) return true;
-                long until = Interlocked.Read(ref holdUntil), now = Wall(), span = TimeSpan.FromSeconds(settle).Ticks;
+                long until = Interlocked.Read(ref holdUntil), span = TimeSpan.FromSeconds(settle).Ticks;
                 if (until - now > span)
                 {
                     Interlocked.CompareExchange(ref holdUntil, now + span, until);

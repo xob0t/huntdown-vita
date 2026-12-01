@@ -258,8 +258,13 @@ namespace HuntCompat
             }
             finally
             {
-                lines.RemoveRange(0, done);
+                if (closed) lines.Clear();  // nothing more is written: don't keep them
+                else lines.RemoveRange(0, done);
                 batchCount = lines.Count;
+                // Lines left (Flush's write failed): wake the writer, which may have found the queue empty meanwhile.
+                if (lines.Count > 0)
+                    lock (gate)
+                        Monitor.Pulse(gate);
                 Monitor.Exit(fileGate);
             }
         }
