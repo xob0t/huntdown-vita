@@ -108,10 +108,33 @@ class CryptProviderCert(ctypes.Structure):  # CRYPT_PROVIDER_CERT, its first two
     _fields_ = [('cbStruct', wt.DWORD), ('pCert', ctypes.c_void_p)]
 
 
+class CryptProviderSigner(ctypes.Structure):  # CRYPT_PROVIDER_SGNR, up to its chain
+    _fields_ = [
+        ('cbStruct', wt.DWORD),
+        ('sftVerifyAsOf', wt.DWORD * 2),  # FILETIME
+        ('csCertChain', wt.DWORD),
+        ('pasCertChain', ctypes.c_void_p),
+        ('dwSignerType', wt.DWORD),
+        ('psSigner', ctypes.c_void_p),
+        ('dwError', wt.DWORD),
+        ('csCounterSigners', wt.DWORD),
+        ('pasCounterSigners', ctypes.c_void_p),
+        ('pChainContext', ctypes.c_void_p),
+    ]
+
+
+class CertChainContext(ctypes.Structure):  # CERT_CHAIN_CONTEXT, up to its TrustStatus
+    _fields_ = [('cbSize', wt.DWORD), ('dwErrorStatus', wt.DWORD), ('dwInfoStatus', wt.DWORD)]
+
+
 WTD_UI_NONE = 2
 WTD_REVOKE_NONE = 0
 WTD_REVOKE_WHOLECHAIN = 1
 WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT = 0x80
+# The chain's TrustStatus bits that say revocation wasn't actually checked: WinVerifyTrust's policy can still
+# return success with them (a proxy blocking the revocation servers, nothing cached).
+CERT_TRUST_REVOCATION_STATUS_UNKNOWN = 0x40
+CERT_TRUST_IS_OFFLINE_REVOCATION = 0x01000000
 WTD_CHOICE_FILE = 1
 WTD_STATEACTION_VERIFY = 1
 WTD_STATEACTION_CLOSE = 2
@@ -139,10 +162,10 @@ wintrust.WinVerifyTrust.restype = wt.LONG
 wintrust.WinVerifyTrust.argtypes = [wt.HWND, ctypes.POINTER(Guid), ctypes.c_void_p]
 wintrust.WTHelperProvDataFromStateData.restype = ctypes.c_void_p
 wintrust.WTHelperProvDataFromStateData.argtypes = [wt.HANDLE]
-wintrust.WTHelperGetProvSignerFromChain.restype = ctypes.c_void_p
+wintrust.WTHelperGetProvSignerFromChain.restype = ctypes.POINTER(CryptProviderSigner)
 wintrust.WTHelperGetProvSignerFromChain.argtypes = [ctypes.c_void_p, wt.DWORD, wt.BOOL, wt.DWORD]
 wintrust.WTHelperGetProvCertFromChain.restype = ctypes.POINTER(CryptProviderCert)
-wintrust.WTHelperGetProvCertFromChain.argtypes = [ctypes.c_void_p, wt.DWORD]
+wintrust.WTHelperGetProvCertFromChain.argtypes = [ctypes.POINTER(CryptProviderSigner), wt.DWORD]
 crypt32.CertGetNameStringW.restype = wt.DWORD
 crypt32.CertGetNameStringW.argtypes = [ctypes.c_void_p, wt.DWORD, wt.DWORD, ctypes.c_void_p, wt.LPWSTR, wt.DWORD]
 
@@ -169,6 +192,8 @@ def authenticode(path, revocation=False):
     try:
         result = wintrust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data)) & 0xFFFFFFFF
         cert = signer_cert(data.hWVTStateData)
+        if revocation and result == 0 and not revocation_checked(data.hWVTStateData):
+            result = 0x800B010E  # CERT_E_REVOCATION_FAILURE
         kind = wt.DWORD(CERT_X500_NAME_STR | CERT_NAME_STR_REVERSE_FLAG)
         return (
             TRUST_STATUS.get(result, f'error 0x{result:08X}'),
@@ -180,12 +205,28 @@ def authenticode(path, revocation=False):
         wintrust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data))
 
 
+def signer(state):
+    """WinVerifyTrust's first signer (a CRYPT_PROVIDER_SGNR pointer), or None."""
+    provider = wintrust.WTHelperProvDataFromStateData(state) if state else None
+    found = wintrust.WTHelperGetProvSignerFromChain(provider, 0, False, 0) if provider else None
+    return found or None
+
+
 def signer_cert(state):
     """The signing certificate (a PCCERT_CONTEXT) WinVerifyTrust found, or None."""
-    provider = wintrust.WTHelperProvDataFromStateData(state) if state else None
-    signer = wintrust.WTHelperGetProvSignerFromChain(provider, 0, False, 0) if provider else None
-    cert = wintrust.WTHelperGetProvCertFromChain(signer, 0) if signer else None
+    found = signer(state)
+    cert = wintrust.WTHelperGetProvCertFromChain(found, 0) if found else None
     return cert.contents.pCert if cert and cert.contents.pCert else None
+
+
+def revocation_checked(state):
+    """Whether the signer's chain says revocation was checked: not offline, not unknown."""
+    found = signer(state)
+    chain = found.contents.pChainContext if found else None
+    if not chain:
+        return False
+    status = ctypes.cast(chain, ctypes.POINTER(CertChainContext)).contents.dwErrorStatus
+    return not status & (CERT_TRUST_REVOCATION_STATUS_UNKNOWN | CERT_TRUST_IS_OFFLINE_REVOCATION)
 
 
 def cert_name(cert, kind, parameter):
