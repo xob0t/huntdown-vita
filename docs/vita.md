@@ -192,6 +192,7 @@ uv run tools/downgrade/vita.py args --
 | `-hunt-xbar-mhz <n>` | The GPU crossbar clock to keep, 111 or 166. Default 0, which leaves it as it is. |
 | `-hunt-clock-settle <s>` | After a resume, refocus or RTC wake (and for an off-target clock), how long the clock keeper waits before it sets the clocks again. Default 5, at most 3600. See [Sleep and resume](#sleep-and-resume). `compat/PowerWatch.cs`. |
 | `-hunt-power-log off` | No HUNT_POWER lines (focus, pause and RTC wake); the keeper's hold stays. |
+| `-hunt-trophies on\|off` | Enable or disable PS Vita trophy initialization and unlocks. Default on on the PS Vita. See [trophies.md](trophies.md). |
 | `-hunt-culture invariant\|system\|<name>` | The culture numbers and dates use. The PS Vita's default is invariant. `compat/Settings.cs`. |
 | `-hunt-log-sync` | Write the log on the thread that logs instead of the log's own thread. HUNT_LOG_SLOW marks writes of 150 ms or more. `compat/ProbeFiles.cs`. |
 | `-hunt-windowed` | Keep a Windows player in a 960x544 window whatever the game's display setting. `run_player.py` passes it. `compat/Window.cs`. |
