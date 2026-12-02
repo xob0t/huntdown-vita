@@ -256,7 +256,7 @@ uv run tools/downgrade/vita.py run
 The editor's build (`build --unity`) takes half an hour or more when the editor imports the sound again ([build.md](build.md#time-and-disk-space)).
 For it, `quickcode` takes about 100 s instead.
 It rewrites the assemblies and replays the last full build's UnityLinker and IL2CPP steps on the inputs that build saved in `work/vita-code-stage`.
-Then it puts the new `il2CppAssemblies.suprx` and `global-metadata.dat` in `builds/hunt-2018.2.19f1-vita-unity`, with the HuntClock plugin and `boot.config`.
+Then it puts the new `il2CppAssemblies.suprx` and `global-metadata.dat` in `builds/hunt-2018.2.19f1-vita-unity`, with the HuntClock and HuntTrophy plugins, the trophy pack, and `boot.config`.
 `vita.py sync --build builds/hunt-2018.2.19f1-vita-unity` uploads the changed files in seconds.
 
 ```powershell

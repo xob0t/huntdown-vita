@@ -39,7 +39,7 @@ No trophy PNGs are committed in this repository; resolved icons are written into
    - On Windows builds, `HuntCompat.Trophies.Unlock` is a no-op.
 2. **Compat library (`HuntCompat.dll`)**:
    - Compiles `kit:compat/Trophies.cs` and `compat/Achievements.cs` alongside `kit:compat/PowerWatch.cs` (rendered with `Hunt` names from `port.toml [assets]`).
-   - `Diag.Install()` (`tools/downgrade/compat/Diag.cs`) runs `Guard("Trophies", Trophies.Install)` after `PowerWatch` and `Clock`.
+   - `Diag.PortModules()` (`tools/downgrade/compat/Diag.cs`, called from `kit:compat/Diag.cs`'s `Diag.Install()`) runs `Guard("Trophies", Trophies.Install)` after `PowerWatch` and `Clock`.
    - Passing `-hunt-trophies off` in `ux0:data/hunt/args.txt` disables trophy initialization and unlocks for a test run.
 3. **Build outputs**:
    - `sce_sys/trophy/HUNT00001_00/TROPHY.TRP` — v2 unencrypted trophy pack.
