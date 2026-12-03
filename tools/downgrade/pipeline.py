@@ -67,6 +67,8 @@ class Huntdown(Pipeline):
         'kit:compat/RewriterRuntime.cs',
         'kit:compat/PowerWatch.cs',
         'kit:compat/Clock.cs',
+        'kit:compat/Trophies.cs',
+        'compat/Achievements.cs',
         'kit:compat/Settings.cs',
         'kit:compat/Offline.cs',
         'compat/FrameRate.cs',

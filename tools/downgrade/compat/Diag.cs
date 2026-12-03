@@ -51,6 +51,7 @@ namespace HuntCompat
         {
             Guard("PowerWatch", PowerWatch.Install);  // sleep and resume: when the clock keeper holds off (PowerWatch.cs)
             Guard("Clock", Clock.Install);
+            Guard("Trophies", Trophies.Install);  // PS Vita trophies (kit:compat/Trophies.cs, HuntTrophy.suprx), after PowerWatch
             Guard("Preload", Preload.Start);  // the menus' sheets read ahead (Preload.cs; PS Vita default)
             Guard("Gc", Gc.Install);  // the garbage collector held for safe points (Gc.cs; PS Vita default)
             Guard("Phases", Phases.Install);  // -hunt-phases: the player loop's steps timed (Phases.cs)

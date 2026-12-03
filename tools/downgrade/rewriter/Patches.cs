@@ -712,4 +712,56 @@ partial class DowngradeAssemblies
         return count;
     }
 
+    static readonly string[] ExpectedAchievements =
+    {
+        "NormalMaxed", "HardMaxed", "BadassMaxed", "GameComplete", "SecretsFound",
+        "GrenadeDog", "RetryLevel", "NoWeapons", "Goal", "CarsDestroyed",
+        "DuckHunt", "BossDeath", "TonyDeath", "SidGuitar", "BossLastLife",
+        "SawedOffCloseRange", "SukiMissile", "BaseballBatStreak", "DontSkip",
+    };
+
+    // Route GameData.UnlockAchievement(Achievement, uint) to HuntCompat.Achievements.Unlock(int, uint),
+    // which checks inPercentage >= 100 and forwards the matching Steam API key to HuntCompat.Trophies.Unlock
+    // (docs/trophies.md). Works identically for both Steam and GOG builds: GOG leaves GameData.achievements
+    // null and stubs Achievements without achievementIDs, and Steam's SteamManager.Initialized is always false
+    // with Recovered.Firstpass stubbed.
+    static int RouteAchievements(ModuleDefinition module)
+    {
+        TypeDefinition gameData = GameType(module, "GameData");
+        if (gameData == null) return 0;
+
+        TypeDefinition achievementEnum = GameType(module, "Achievement");
+        if (achievementEnum == null || !achievementEnum.IsEnum)
+            throw new InvalidOperationException("Achievement enum missing in GameData's module");
+        FieldDefinition underlying = achievementEnum.Fields.SingleOrDefault(f => !f.IsStatic);
+        if (underlying == null || underlying.FieldType.FullName != "System.Int32")
+            throw new InvalidOperationException("Achievement enum underlying type is not System.Int32");
+        FieldDefinition[] enumValues = achievementEnum.Fields.Where(f => f.IsStatic && f.HasConstant).ToArray();
+        if (enumValues.Length != ExpectedAchievements.Length)
+            throw new InvalidOperationException("Achievement enum has " + enumValues.Length + " values, expected " + ExpectedAchievements.Length);
+        for (int i = 0; i < ExpectedAchievements.Length; i++)
+        {
+            FieldDefinition entry = enumValues.SingleOrDefault(f => f.Name == ExpectedAchievements[i]);
+            if (entry == null || Convert.ToInt32(entry.Constant) != i + 1)
+                throw new InvalidOperationException("Achievement." + ExpectedAchievements[i] + " is not " + (i + 1));
+        }
+
+        MethodDefinition unlock = gameData.Methods.Single(m =>
+            m.Name == "UnlockAchievement" && !m.IsStatic && m.HasBody &&
+            m.Parameters.Count == 2 &&
+            m.Parameters[0].ParameterType.FullName == "Achievement" &&
+            m.Parameters[1].ParameterType.FullName == "System.UInt32");
+        MethodReference compatUnlock = CompatMethod(module, "Achievements", "Unlock");
+
+        unlock.Body.Instructions.Clear();
+        unlock.Body.Variables.Clear();
+        unlock.Body.ExceptionHandlers.Clear();
+        ILProcessor il = unlock.Body.GetILProcessor();
+        il.Append(il.Create(OpCodes.Ldarg_1));
+        il.Append(il.Create(OpCodes.Ldarg_2));
+        il.Append(il.Create(OpCodes.Call, compatUnlock));
+        il.Append(il.Create(OpCodes.Ret));
+        return 1;
+    }
+
 }

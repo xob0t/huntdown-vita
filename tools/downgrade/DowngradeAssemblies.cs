@@ -31,6 +31,7 @@ partial class DowngradeAssemblies
         passes.Add(new Pass("patches", Scope.Game, PatchPoolSizes));
         passes.Add(new Pass("patches", Scope.Game, PatchGcSafePoints));
         passes.Add(new Pass("patches", Scope.Game, PatchLevelAssetUnload));
+        passes.Add(new Pass("trophies", Scope.Game, RouteAchievements));
         passes.Add(new Pass("patches", Scope.All, SkipEmptyJoystickAxes));
         passes.Add(new Pass("patches", Scope.All, AnswerGamePadDirect));
         passes.Add(new Pass("patches", Scope.All, ProfileFrameMethods, "HUNT_PROF"));
